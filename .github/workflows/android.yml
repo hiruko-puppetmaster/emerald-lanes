@@ -1,0 +1,139 @@
+name: Android APK
+
+# Builds a debug-signed Android APK of Emerald Lanes on a clean Linux runner:
+#   1. installs JDK 17 + Android SDK (platform-tools, build-tools 36.1.0, android-36)
+#   2. installs Godot 4.8 (editor binary + Android export templates subset)
+#   3. creates a debug keystore and points Godot's Android export settings at it
+#   4. imports assets and runs the headless smoke test (bots play a full 3v3 match)
+#   5. exports the "Android" preset as a debug APK
+#   6. verifies the APK signature and uploads the APK as a workflow artifact
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - "**.md"
+      - "tools/**"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "tools/**"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_TEMPLATE_DIR: 4.8.stable
+  ANDROID_BUILD_TOOLS: 36.1.0
+
+jobs:
+  android:
+    name: Smoke test + debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools build-tools;36.1.0 platforms;android-36"
+
+      - name: Install Godot 4.8 and Android export templates
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          bin_dir="$HOME/.local/bin"
+          tpl_dir="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p "$bin_dir" "$tpl_dir"
+
+          # Editor binary (x86_64).
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/godot.zip "${base}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q -o /tmp/godot.zip -d "$bin_dir"
+          chmod +x "$bin_dir/Godot_v${GODOT_VERSION}_linux.x86_64"
+          ln -sf "$bin_dir/Godot_v${GODOT_VERSION}_linux.x86_64" "$bin_dir/godot"
+
+          # Export templates ship as one ~1.3 GB .tpz; only the Android APKs,
+          # their version stub and the base version file are needed.
+          curl -fsSL --retry 3 --retry-delay 5 -o /tmp/templates.tpz "${base}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -j -q /tmp/templates.tpz \
+            "templates/version.txt" \
+            "templates/android_debug.apk" \
+            "templates/android_release.apk" \
+            -d "$tpl_dir"
+          rm -f /tmp/godot.zip /tmp/templates.tpz
+
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          export PATH="$bin_dir:$PATH"
+          godot --version
+          ls -lh "$tpl_dir"
+
+      - name: Configure debug keystore and Godot Android settings
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          rm -f "$HOME/.android/debug.keystore"
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+            -keystore "$HOME/.android/debug.keystore" -storepass android \
+            -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${sdk}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+          cat "$HOME/.config/godot/editor_settings-4.8.tres"
+
+      - name: Import assets (headless)
+        run: godot --headless --path . --import
+
+      - name: Headless smoke test (bots play a full 3v3 match)
+        run: godot --headless --path . --script res://tests/smoke.gd
+
+      - name: Export debug APK
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --headless --path . --export-debug "Android" build/emerald-lanes-debug.apk
+          ls -lh build/
+
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          apk="build/emerald-lanes-debug.apk"
+          test -s "$apk"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          "$sdk/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$apk"
+          unzip -l "$apk" | grep -E "lib/arm64-v8a/libgodot_android\.so|assets/" | head -10
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: emerald-lanes-debug-apk
+          path: build/emerald-lanes-debug.apk
+          if-no-files-found: error

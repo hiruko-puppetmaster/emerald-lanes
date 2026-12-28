@@ -1,0 +1,662 @@
+extends RefCounted
+## World-space rendering helpers. Every function receives the Game node as
+## `ci` and must only be called from inside its _draw().
+
+const Data = preload("res://scripts/data.gd")
+const Art = preload("res://scripts/art.gd")
+
+
+static func _ellipse(ci: CanvasItem, c: Vector2, rx: float, ry: float, col: Color, n: int = 14) -> void:
+	var pts := PackedVector2Array()
+	for i in range(n):
+		var a: float = TAU * float(i) / float(n)
+		pts.append(Vector2(c.x + cos(a) * rx, c.y + sin(a) * ry))
+	ci.draw_colored_polygon(pts, col)
+
+
+static func _shadow(ci: CanvasItem, pos: Vector2, rx: float, ry: float, alpha: float = 0.34) -> void:
+	_ellipse(ci, pos + Vector2(0.0, 1.0), rx, ry, Color(0.04, 0.08, 0.1, alpha), 12)
+	_ellipse(ci, pos + Vector2(0.0, 1.0), rx * 0.66, ry * 0.7, Color(0.04, 0.08, 0.1, alpha), 10)
+
+
+static func _flip_rect(pos: Vector2, w: float, h: float, sign: int) -> Rect2:
+	if sign < 0:
+		return Rect2(pos.x + w, pos.y, -w, h)
+	return Rect2(pos.x, pos.y, w, h)
+
+
+static func _circle_pts(c: Vector2, r: float, n: int = 24, a0: float = 0.0, a1: float = TAU) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(n + 1):
+		var a: float = lerpf(a0, a1, float(i) / float(n))
+		pts.append(c + Vector2(cos(a), sin(a)) * r)
+	return pts
+
+
+static func _dashed_circle(ci: CanvasItem, c: Vector2, r: float, col: Color, width: float = 1.5, dashes: int = 28, frac: float = 0.55, phase: float = 0.0) -> void:
+	for i in range(dashes):
+		var a0: float = TAU * (float(i) + phase) / float(dashes)
+		var a1: float = a0 + TAU / float(dashes) * frac
+		ci.draw_line(c + Vector2(cos(a0), sin(a0)) * r, c + Vector2(cos(a1), sin(a1)) * r, col, width)
+
+
+# ===========================================================================
+# entry point
+# ===========================================================================
+static func draw_world(ci: CanvasItem, g) -> void:
+	var bg := Art.tex("bg")
+	if bg != null:
+		ci.draw_texture(bg, Vector2.ZERO)
+	_draw_ground_fx(ci, g)
+	_draw_entities(ci, g)
+	_draw_projectiles(ci, g)
+	_draw_overhead_fx(ci, g)
+	_draw_bars(ci, g)
+	_draw_ftexts(ci, g)
+	_draw_aim(ci, g)
+	_draw_clouds(ci, g)
+	if g.debug_overlay:
+		_draw_debug(ci, g)
+
+
+# ===========================================================================
+# ground fx: zones, rings, bursts, slashes, flashes, ghosts
+# ===========================================================================
+static func _draw_ground_fx(ci: CanvasItem, g) -> void:
+	# enemy tower range hints near the player
+	if g.player != null and g.player.alive and g.state == g.State.PLAYING:
+		for s in g.structures:
+			if not s.alive or s.team == g.player.team:
+				continue
+			var d: float = s.pos.distance_to(g.player.pos)
+			if d < float(s.range) + 46.0:
+				var a: float = clampf(1.0 - (d - float(s.range)) / 46.0, 0.25, 1.0)
+				var c: Color = Data.DANGER
+				c.a = 0.55 * a
+				_dashed_circle(ci, s.pos, float(s.range), c, 1.5, 34, 0.5, fmod(g.time * 0.15, 1.0))
+	# zone telegraphs
+	for z in g.zones:
+		if z.done:
+			continue
+		var p: float = clampf(float(z.t) / maxf(0.01, float(z.delay)), 0.0, 1.0)
+		var col: Color = z.color
+		var rad: float = float(z.radius)
+		var fill := col
+		fill.a = 0.14 + 0.1 * p
+		_ellipse(ci, z.pos, rad, rad, fill, 26)
+		var inner := col.lightened(0.35)
+		inner.a = 0.34
+		_ellipse(ci, z.pos, rad * (0.25 + 0.75 * p), rad * (0.25 + 0.75 * p), inner, 22)
+		var rim := col.lightened(0.2)
+		rim.a = 0.9
+		_dashed_circle(ci, z.pos, rad, rim, 2.0, 24, 0.6, g.time * 0.6)
+		var rim2 := col
+		rim2.a = 0.5
+		_dashed_circle(ci, z.pos, rad + 2.0, rim2, 1.0, 24, 0.35, -g.time * 0.4)
+	# fx (ground layer)
+	for f in g.fx:
+		var p: float = clampf(float(f.t) / maxf(0.01, float(f.dur)), 0.0, 1.0)
+		match f.type:
+			"ghost":
+				if f.kind == "hero":
+					pass
+				_draw_ghost(ci, f, p)
+			"ring":
+				var r: float = lerpf(float(f.r0), float(f.r1), 1.0 - (1.0 - p) * (1.0 - p))
+				var c: Color = f.color
+				c.a = (1.0 - p) * 0.95
+				_draw_ring_px(ci, f.pos, r, float(f.w), c, 20)
+			"burst":
+				var seed_f: float = float(f.seed)
+				var n: int = int(f.n)
+				for i in range(n):
+					var ang: float = seed_f * 1.31 + float(i) * 2.39996
+					var spd: float = float(f.spd) * (0.55 + 0.45 * fmod(float(i) * 0.618 + seed_f, 1.0))
+					var dist: float = spd * (p * 0.55 + p * p * 0.25)
+					var sz: float = maxf(0.6, float(f.size) * (1.0 - p * 0.7))
+					var pp: Vector2 = f.pos + Vector2(cos(ang) * dist, sin(ang) * dist * (0.75 if f.get("up", false) else 0.9) - (dist * 0.35 if f.get("up", false) else 0.0))
+					var c2: Color = f.color
+					c2.a = 1.0 - p
+					ci.draw_rect(Rect2(round(pp.x - sz), round(pp.y - sz), round(sz * 2.0), round(sz * 2.0)), c2, true)
+					if sz > 1.3:
+						var c3: Color = Color(1, 1, 1, (1.0 - p) * 0.7)
+						ci.draw_rect(Rect2(round(pp.x - sz * 0.4), round(pp.y - sz * 0.4), maxf(1.0, round(sz * 0.8)), maxf(1.0, round(sz * 0.8))), c3, true)
+			"slash":
+				_draw_slash(ci, f, p)
+			"flash":
+				var c4: Color = f.color
+				c4.a = (1.0 - p) * 0.55
+				var rr: float = float(f.r) * (0.6 + 0.6 * p)
+				_ellipse(ci, f.pos, rr, rr, c4, 18)
+				var c5: Color = f.color.lightened(0.5)
+				c5.a = (1.0 - p) * 0.85
+				_draw_ring_px(ci, f.pos, rr, 1.5, c5, 16)
+
+
+static func _draw_ring_px(ci: CanvasItem, c: Vector2, r: float, w: float, col: Color, segs: int = 20) -> void:
+	if r <= 0.5:
+		return
+	var prev := c + Vector2(r, 0.0)
+	for i in range(1, segs + 1):
+		var a: float = TAU * float(i) / float(segs)
+		var cur := c + Vector2(cos(a), sin(a)) * r
+		ci.draw_line(prev, cur, col, w)
+		prev = cur
+
+
+static func _draw_ghost(ci: CanvasItem, f: Dictionary, p: float) -> void:
+	var alpha: float = clampf(float(f.get("alpha", 0.45)) * (1.0 - p), 0.0, 1.0)
+	if alpha <= 0.02:
+		return
+	var col: Color = f.color
+	var tint := Color(lerpf(1.0, col.r, 0.55), lerpf(1.0, col.g, 0.55), lerpf(1.0, col.b, 0.55), alpha)
+	var sign_i: int = int(f.get("face_sign", 1))
+	var hd: Dictionary = Data.HEROES[f.kind]
+	var tex := Art.tex("heroes")
+	var src := Rect2(0.0, float(hd.row) * 24.0, 24.0, 24.0)
+	var pos := Vector2(f.pos.x - 12.0, f.pos.y - 23.0)
+	ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, sign_i), src, tint)
+
+
+static func _draw_slash(ci: CanvasItem, f: Dictionary, p: float) -> void:
+	var dir: Vector2 = f.dir
+	var base_ang: float = dir.angle()
+	var arc: float = deg_to_rad(float(f.arc))
+	var rad: float = float(f.range)
+	var col: Color = f.color
+	# sweeping wedge
+	var lead: float = lerpf(0.15, 1.0, minf(1.0, p * 1.8))
+	var a0: float = base_ang - arc * 0.5
+	var a1: float = base_ang - arc * 0.5 + arc * lead
+	var n: int = 10
+	var pts := PackedVector2Array()
+	pts.append(f.pos)
+	for i in range(n + 1):
+		var a: float = lerpf(a0, a1, float(i) / float(n))
+		var rr: float = rad * (0.82 + 0.18 * sin(float(i) / float(n) * PI))
+		pts.append(f.pos + Vector2(cos(a), sin(a)) * rr)
+	var fill := col
+	fill.a = (1.0 - p) * 0.42
+	ci.draw_colored_polygon(pts, fill)
+	# bright outer edge of the sweep
+	for i in range(n):
+		var t0: float = float(i) / float(n)
+		var t1: float = float(i + 1) / float(n)
+		var aa: float = lerpf(a0, a1, t0)
+		var ab: float = lerpf(a0, a1, t1)
+		var c2 := col.lightened(0.45)
+		c2.a = (1.0 - p * p) * 0.95
+		ci.draw_line(f.pos + Vector2(cos(aa), sin(aa)) * rad, f.pos + Vector2(cos(ab), sin(ab)) * rad, c2, 3.0)
+		var c3 := col.lightened(0.3)
+		c3.a = (1.0 - p) * 0.7
+		ci.draw_line(f.pos + Vector2(cos(aa), sin(aa)) * (rad - 4.0), f.pos + Vector2(cos(ab), sin(ab)) * (rad - 4.0), c3, 1.5)
+	# inner trail
+	var back_ang: float = a1
+	var c4 := col.lightened(0.65)
+	c4.a = (1.0 - p) * 0.9
+	ci.draw_line(f.pos + Vector2(cos(back_ang), sin(back_ang)) * 8.0, f.pos + Vector2(cos(back_ang), sin(back_ang)) * rad, c4, 2.0)
+
+
+# ===========================================================================
+# entities (y-sorted)
+# ===========================================================================
+static func _draw_entities(ci: CanvasItem, g) -> void:
+	var list: Array = []
+	for s in g.structures:
+		if s.alive:
+			list.append([s.pos.y + 2.0, 0, s])
+	for h in g.heroes:
+		if h.alive:
+			list.append([h.pos.y, 1, h])
+	for m in g.minions:
+		if m.alive:
+			list.append([m.pos.y, 2, m])
+	list.sort_custom(func(a, b): return a[0] < b[0] if a[0] != b[0] else a[1] < b[1])
+	for item in list:
+		var e = item[2]
+		if item[1] == 0:
+			_draw_structure(ci, e)
+		elif item[1] == 1:
+			_draw_hero(ci, e)
+		else:
+			_draw_minion(ci, e)
+
+
+static func _draw_structure(ci: CanvasItem, s: Dictionary) -> void:
+	var tex := Art.tex("structures")
+	_shadow(ci, s.pos + Vector2(0.0, 2.0), 21.0, 6.5, 0.36)
+	var row: int = int(s.sprite_row)
+	var src := Rect2(0.0, float(row) * 48.0, 48.0, 48.0)
+	ci.draw_texture_rect_region(tex, Rect2(round(s.pos.x - 24.0), round(s.pos.y - 44.0), 48.0, 48.0), src)
+
+
+static func _draw_hero(ci: CanvasItem, h) -> void:
+	var hd: Dictionary = Data.HEROES[h.kind]
+	var row: int = int(hd.row)
+	_shadow(ci, h.pos, 8.5, 3.6, 0.36)
+	var frame := 0
+	if h.attack_anim_t > 0.0 or h.cast_anim_t > 0.0:
+		frame = 1
+	elif h.moving and int(h.anim_t * 8.5) % 2 == 1:
+		frame = 1
+	var bob: float = -1.0 if (h.moving and frame == 1) else 0.0
+	var tex := Art.tex("heroes")
+	var src := Rect2(float(frame) * 24.0, float(row) * 24.0, 24.0, 24.0)
+	var pos := Vector2(round(h.pos.x - 12.0), round(h.pos.y - 23.0 + bob))
+	if h.slow_t > 0.0:
+		# frosty feet ring
+		var fc := Color(0.55, 0.82, 1.0, 0.55)
+		_draw_ring_px(ci, h.pos, 8.0, 1.5, fc, 12)
+	ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(h.face_sign)), src)
+	if h.hit_flash_t > 0.0:
+		var m := Color(2.6, 2.6, 2.6, 0.85)
+		ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(h.face_sign)), src, m)
+
+
+static func _draw_minion(ci: CanvasItem, m) -> void:
+	var team_row: int = 0 if m.team == Data.BLUE else 2
+	if m.kind == "siege":
+		var tex := Art.tex("siege")
+		_shadow(ci, m.pos, 11.0, 4.2, 0.34)
+		var frame: int = 1 if (m.moving and int(m.anim_t * 7.0) % 2 == 1) else 0
+		var row: int = 0 if m.team == Data.BLUE else 1
+		var src := Rect2(float(frame) * 24.0, float(row) * 24.0, 24.0, 24.0)
+		var bob: float = -1.0 if (m.moving and frame == 1) else 0.0
+		var pos := Vector2(round(m.pos.x - 12.0), round(m.pos.y - 23.0 + bob))
+		ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(m.face_sign)), src)
+		return
+	var tex2 := Art.tex("minions")
+	_shadow(ci, m.pos, 5.5, 2.4, 0.32)
+	var frame2: int = 1 if (m.moving and int(m.anim_t * 8.0) % 2 == 1) else 0
+	var row2: int = team_row + int(m.sheet_row)
+	var src2 := Rect2(float(frame2) * 16.0, float(row2) * 16.0, 16.0, 16.0)
+	var bob2: float = -1.0 if (m.moving and frame2 == 1) else 0.0
+	var pos2 := Vector2(round(m.pos.x - 8.0), round(m.pos.y - 15.0 + bob2))
+	ci.draw_texture_rect_region(tex2, _flip_rect(pos2, 16.0, 16.0, int(m.face_sign)), src2)
+
+
+# ===========================================================================
+# projectiles
+# ===========================================================================
+static func _draw_projectiles(ci: CanvasItem, g) -> void:
+	for p in g.projectiles:
+		if p.dead:
+			continue
+		var pos: Vector2 = p.pos
+		var col: Color = p.color
+		var core: Color = p.core
+		var k: String = p.kind
+		if k == "arrow":
+			var dir: Vector2 = p.dir
+			var tail: Vector2 = pos - dir * 9.0
+			ci.draw_line(tail, pos, col.darkened(0.2), 2.0)
+			ci.draw_line(tail + dir * 3.0, pos, core, 1.0)
+			ci.draw_rect(Rect2(round(pos.x) - 1.0, round(pos.y) - 1.0, 3.0, 3.0), core, true)
+			var tip: Vector2 = pos + dir * 3.0
+			ci.draw_line(pos + Vector2(-dir.y, dir.x) * 2.0, tip, Color(1, 1, 1, 0.95), 1.0)
+			ci.draw_line(pos - Vector2(-dir.y, dir.x) * 2.0, tip, Color(1, 1, 1, 0.95), 1.0)
+		elif k == "orb" or k == "minion_orb" or k == "siege_orb":
+			var r: float = float(p.radius)
+			var d2: Vector2 = p.dir
+			for i in range(3, 0, -1):
+				var tp: Vector2 = pos - d2 * float(i) * 3.5
+				var tc := col
+				tc.a = 0.12 + 0.08 * float(3 - i)
+				ci.draw_circle(tp, r * (1.0 - 0.18 * float(i)), tc)
+			ci.draw_circle(pos, r + 1.0, col.darkened(0.45))
+			ci.draw_circle(pos, r, col)
+			ci.draw_circle(pos + Vector2(-0.8, -0.8), r * 0.55, core)
+			if k == "siege_orb":
+				ci.draw_rect(Rect2(round(pos.x) - 1.0, round(pos.y) - 1.0, 2.0, 2.0), Color(1, 1, 1, 0.9), true)
+		elif k == "tower_shot" or k == "core_shot":
+			var r2: float = 6.0 if k == "tower_shot" else 7.5
+			var d3: Vector2 = p.dir
+			for i in range(5, 0, -1):
+				var tp2: Vector2 = pos - d3 * float(i) * 5.0
+				var tc2 := col
+				tc2.a = 0.08 + 0.07 * float(5 - i)
+				ci.draw_circle(tp2, r2 * (1.0 - 0.13 * float(i)), tc2)
+			ci.draw_circle(pos, r2 + 1.5, col.darkened(0.5))
+			ci.draw_circle(pos, r2, col)
+			ci.draw_circle(pos + Vector2(-1.0, -1.0), r2 * 0.55, core)
+			ci.draw_circle(pos + Vector2(-2.0, -2.0), r2 * 0.25, Color(1, 1, 1, 0.95))
+		elif k == "skill_line":
+			var dir2: Vector2 = p.dir
+			var r3: float = float(p.radius)
+			var col2: Color = p.color
+			# comet-like trail + bright core
+			for i in range(7, 0, -1):
+				var tp3: Vector2 = pos - dir2 * float(i) * 6.0
+				var tr := col2
+				tr.a = 0.34 * (1.0 - float(i) / 8.0)
+				ci.draw_circle(tp3, r3 * (1.15 - 0.09 * float(i)), tr)
+			var glow := col2
+			glow.a = 0.3
+			ci.draw_circle(pos, r3 + 4.0, glow)
+			ci.draw_circle(pos, r3 + 1.0, col2.darkened(0.35))
+			ci.draw_circle(pos, r3, col2)
+			ci.draw_circle(pos + dir2 * 1.5, r3 * 0.58, core)
+			# two trailing sparks
+			for s: float in [-1.0, 1.0]:
+				var perp: Vector2 = Vector2(-dir2.y, dir2.x) * s
+				ci.draw_rect(Rect2(round(pos.x + perp.x * (r3 + 2.0) - 1.0), round(pos.y + perp.y * (r3 + 2.0) - 1.0), 2.0, 2.0), core, true)
+
+
+# ===========================================================================
+# overhead fx, bars, ftexts
+# ===========================================================================
+static func _draw_overhead_fx(ci: CanvasItem, g) -> void:
+	for f in g.fx:
+		var p: float = clampf(float(f.t) / maxf(0.01, float(f.dur)), 0.0, 1.0)
+		match f.type:
+			"hit":
+				var c: Color = f.color
+				var r: float = (3.0 + 5.0 * float(f.size)) * (0.6 + 0.8 * p)
+				c.a = 1.0 - p
+				# 4-point pixel sparkle
+				ci.draw_rect(Rect2(round(f.pos.x - r), round(f.pos.y - 1.0), round(r * 2.0), 2.0), c, true)
+				ci.draw_rect(Rect2(round(f.pos.x - 1.0), round(f.pos.y - r), 2.0, round(r * 2.0)), c, true)
+				var cw := Color(1, 1, 1, (1.0 - p) * 0.9)
+				ci.draw_rect(Rect2(round(f.pos.x - 2.0), round(f.pos.y - 2.0), 4.0, 4.0), cw, true)
+				var cd: Color = f.color
+				cd.a = (1.0 - p) * 0.8
+				for i in range(4):
+					var a: float = PI * 0.25 + float(i) * PI * 0.5
+					var d: Vector2 = Vector2(cos(a), sin(a)) * r * 0.8
+					ci.draw_rect(Rect2(round(f.pos.x + d.x) - 1.0, round(f.pos.y + d.y) - 1.0, 2.0, 2.0), cd, true)
+			"cast":
+				var c2: Color = f.color
+				c2.a = (1.0 - p) * 0.9
+				var r2: float = 9.0 + 16.0 * p
+				_draw_ring_px(ci, f.pos, r2, 2.0, c2, 12)
+				var c3: Color = f.color.lightened(0.5)
+				c3.a = (1.0 - p) * 0.7
+				for i in range(4):
+					var a2: float = float(i) * PI * 0.5 + 0.4
+					var d2: Vector2 = Vector2(cos(a2), sin(a2))
+					ci.draw_line(f.pos + d2 * 4.0, f.pos + d2 * (r2 + 3.0), c3, 1.5)
+
+
+static func _draw_bars(ci: CanvasItem, g) -> void:
+	# structures
+	for s in g.structures:
+		if not s.alive:
+			continue
+		var w: float = 40.0 if s.cls == "tower" else 46.0
+		var by: float = s.pos.y - (60.0 if s.cls == "tower" else 56.0)
+		var r := Rect2(round(s.pos.x - w * 0.5), round(by), w, 4.0)
+		var frac: float = float(s.hp) / float(s.max_hp)
+		var col: Color = Data.TEAM_COLOR[s.team]
+		if not s.vulnerable:
+			col = Color(0.5, 0.54, 0.62)
+		_bordered_bar(ci, r, frac, col, Data.TEAM_LIGHT[s.team] if s.vulnerable else Color(0.75, 0.78, 0.85))
+		if not s.vulnerable:
+			# striped shield overlay hint
+			for i in range(0, int(w) - 2, 6):
+				var sx: float = r.position.x + 2.0 + float(i)
+				if sx < r.position.x + (w - 2.0) * frac:
+					ci.draw_line(Vector2(sx, r.position.y), Vector2(sx + 2.0, r.position.y + 3.0), Color(0.1, 0.12, 0.18, 0.6), 1.0)
+		elif s.cls == "core":
+			# pulsing gem dot
+			var tw: float = 0.5 + 0.5 * sin(g.time * 4.0)
+			var gc: Color = Data.TEAM_LIGHT[s.team]
+			gc.a = 0.55 + 0.45 * tw
+			ci.draw_rect(Rect2(round(s.pos.x) - 1.0, round(by) - 4.0, 3.0, 2.0), gc, true)
+	# heroes
+	for h in g.heroes:
+		if not h.alive:
+			continue
+		var w2 := 26.0
+		var bx: float = round(h.pos.x - w2 * 0.5)
+		var by2: float = round(h.pos.y - 34.0)
+		var frac2: float = float(h.hp) / float(h.max_hp)
+		var fill: Color = Data.HP_GREEN
+		if not h.is_player:
+			fill = Color(0.35, 0.78, 1.0) if h.team == g.player.team else Data.HP_RED
+		var rr := Rect2(bx, by2, w2, 3.0)
+		_bordered_bar(ci, rr, frac2, fill, Data.GOLD if h.is_player else fill.lightened(0.35))
+		if h.shield > 0.0:
+			var sf: float = clampf(float(h.shield) / float(h.max_hp), 0.0, 1.0)
+			var sw: float = maxf(1.0, round(w2 * sf))
+			ci.draw_rect(Rect2(bx, by2, sw, 3.0), Color(0.6, 0.9, 1.0, 0.85), true)
+		# level tag
+		var lv_col: Color = Data.GOLD if h.is_player else Data.UI_TEXT
+		Art.text(ci, str(int(h.level)), Vector2(bx - 3.0, by2 - 2.0), lv_col, 1, 2, true)
+		# slow indicator tick
+		if h.slow_t > 0.0:
+			ci.draw_rect(Rect2(bx, by2 + 4.0, w2 * 0.1, 1.0), Color(0.55, 0.82, 1.0, 0.9), true)
+		if h.is_player and g.player != null and g.player.alive:
+			var bounce: float = 2.0 + sin(g.time * 5.0) * 1.5
+			var cx: float = h.pos.x
+			var ty: float = by2 - 10.0 - bounce
+			var tri := PackedVector2Array([Vector2(cx - 4.0, ty - 4.0), Vector2(cx + 4.0, ty - 4.0), Vector2(cx, ty + 1.0)])
+			ci.draw_colored_polygon(tri, Data.UI_BORDER_DARK)
+			var tri2 := PackedVector2Array([Vector2(cx - 3.0, ty - 3.0), Vector2(cx + 3.0, ty - 3.0), Vector2(cx, ty)])
+			ci.draw_colored_polygon(tri2, Data.GOLD)
+	# minions
+	for m in g.minions:
+		if not m.alive:
+			continue
+		var big: bool = m.kind == "siege"
+		var w3: float = 16.0 if big else 12.0
+		var bx2: float = round(m.pos.x - w3 * 0.5)
+		var by3: float = round(m.pos.y - (28.0 if big else 20.0))
+		var frac3: float = clampf(float(m.hp) / float(m.max_hp), 0.0, 1.0)
+		var col3: Color = Color(0.35, 0.72, 1.0) if m.team == Data.BLUE else Color(1.0, 0.4, 0.34)
+		if m.team != g.player.team:
+			col3 = Data.TEAM_COLOR[m.team].lightened(0.15)
+		if frac3 < 0.999:
+			ci.draw_rect(Rect2(bx2 - 1.0, by3 - 1.0, w3 + 2.0, 4.0), Data.UI_BORDER_DARK, true)
+			ci.draw_rect(Rect2(bx2, by3, w3, 2.0), Color(0.06, 0.08, 0.13, 0.95), true)
+			ci.draw_rect(Rect2(bx2, by3, maxf(1.0, round(w3 * frac3)), 2.0), col3, true)
+		else:
+			ci.draw_rect(Rect2(bx2, by3 + 1.0, w3, 1.0), Color(0.05, 0.08, 0.12, 0.55), true)
+			ci.draw_rect(Rect2(bx2, by3 + 1.0, w3, 1.0), Color(col3.r, col3.g, col3.b, 0.85), true)
+
+
+static func _bordered_bar(ci: CanvasItem, r: Rect2, frac: float, fill: Color, edge: Color) -> void:
+	ci.draw_rect(Rect2(r.position.x - 1.0, r.position.y - 1.0, r.size.x + 2.0, r.size.y + 2.0), Data.UI_BORDER_DARK, true)
+	ci.draw_rect(Rect2(r.position.x - 1.0, r.position.y - 1.0, r.size.x + 2.0, 1.0), edge.darkened(0.25), true)
+	ci.draw_rect(r, Color(0.05, 0.07, 0.12, 0.96), true)
+	var f: float = clampf(frac, 0.0, 1.0)
+	if f > 0.0:
+		var fw: float = maxf(1.0, round(r.size.x * f))
+		ci.draw_rect(Rect2(r.position.x, r.position.y, fw, r.size.y), fill, true)
+		ci.draw_rect(Rect2(r.position.x, r.position.y, fw, 1.0), fill.lightened(0.35), true)
+		ci.draw_rect(Rect2(r.position.x, r.position.y + r.size.y - 1.0, fw, 1.0), fill.darkened(0.35), true)
+		# segment ticks
+		var seg: float = 20.0 if r.size.x >= 24.0 else 10.0
+		var lvl_hp: float = float(f * seg)
+		var k: float = 1.0
+		while k < lvl_hp:
+			ci.draw_rect(Rect2(r.position.x + round(r.size.x * k / seg), r.position.y + 1.0, 1.0, r.size.y - 2.0), Color(0.04, 0.06, 0.1, 0.45), true)
+			k += 1.0
+
+
+static func _draw_ftexts(ci: CanvasItem, g) -> void:
+	for t in g.ftexts:
+		var p: float = clampf(float(t.t) / maxf(0.01, float(t.dur)), 0.0, 1.0)
+		var c: Color = t.color
+		c.a = 1.0 - p * p * p
+		var rise: float = 16.0 * (1.0 - (1.0 - p) * (1.0 - p))
+		var pos: Vector2 = t.pos + Vector2(0.0, -rise)
+		var sc: int = int(t.scale)
+		var s: String = t.text
+		# dark backing for readability
+		var tw: float = float(Art.text_width(s, sc))
+		if sc >= 1 and s.length() <= 8:
+			ci.draw_rect(Rect2(round(pos.x - tw * 0.5) - 1.0, round(pos.y) - 1.0, tw + 2.0, 7.0 * sc + 2.0), Color(0.03, 0.05, 0.09, 0.55 * c.a), true)
+		Art.text(ci, s, pos, c, sc, 1, true)
+
+
+# ===========================================================================
+# aim indicator
+# ===========================================================================
+static func _draw_aim(ci: CanvasItem, g) -> void:
+	if g.aim_skill < 0 or g.player == null or not g.player.alive:
+		return
+	var h = g.player
+	var k: int = g.aim_skill
+	var sk: Dictionary = Data.HEROES[h.kind].skills[k]
+	var vec: Vector2 = g.aim_vec
+	var dir: Vector2 = g._dir_from_aim(vec)
+	var tp: Vector2 = h.pos + dir * (float(sk.get("range", 60.0)) * g._aim_aoe_t(sk, vec))
+	var col: Color = sk.color
+	var stype: String = sk.type
+	if stype == "line":
+		var length: float = float(sk.range)
+		var half_w: float = float(sk.width) * 0.5
+		var endp: Vector2 = h.pos + dir * length
+		var perp := Vector2(-dir.y, dir.x)
+		var poly := PackedVector2Array([h.pos + perp * half_w, endp + perp * half_w, endp - perp * half_w, h.pos - perp * half_w])
+		var fill := col
+		fill.a = 0.2
+		ci.draw_colored_polygon(poly, fill)
+		var edge := col.lightened(0.35)
+		edge.a = 0.9
+		ci.draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), edge, 1.5)
+		# moving chevrons
+		for i in range(4):
+			var d: float = fmod(g.time * 160.0 + float(i) * length * 0.25, length)
+			var cpos: Vector2 = h.pos + dir * d
+			var cc := col.lightened(0.6)
+			cc.a = 0.8 * (1.0 - d / length) + 0.15
+			ci.draw_line(cpos + perp * (half_w * 0.6), cpos + dir * 5.0, cc, 1.5)
+			ci.draw_line(cpos - perp * (half_w * 0.6), cpos + dir * 5.0, cc, 1.5)
+		# arrowhead at the end
+		ci.draw_colored_polygon(PackedVector2Array([endp + dir * 6.0, endp + perp * 6.0, endp - perp * 6.0]), edge)
+	elif stype == "dash":
+		var endd: Vector2 = h.pos + dir * float(sk.range)
+		var perp2 := Vector2(-dir.y, dir.x)
+		var hw: float = float(sk.width) * 0.5
+		var poly2 := PackedVector2Array([h.pos + perp2 * hw * 0.6, endd + perp2 * hw, endd - perp2 * hw, h.pos - perp2 * hw * 0.6])
+		var fill2 := col
+		fill2.a = 0.22
+		ci.draw_colored_polygon(poly2, fill2)
+		var edge2 := col.lightened(0.4)
+		edge2.a = 0.95
+		ci.draw_polyline(PackedVector2Array([poly2[0], poly2[1], poly2[2], poly2[3], poly2[0]]), edge2, 1.5)
+		ci.draw_colored_polygon(PackedVector2Array([endd + dir * 8.0, endd + perp2 * 7.0, endd - perp2 * 7.0]), edge2)
+		for i in range(3):
+			var d2: float = float(sk.range) * (float(i) + 0.5 + fmod(g.time * 1.5, 0.5)) / 3.0
+			var cp: Vector2 = h.pos + dir * minf(d2, float(sk.range))
+			ci.draw_line(cp + perp2 * hw * 0.7, cp + dir * 5.0, edge2, 1.5)
+			ci.draw_line(cp - perp2 * hw * 0.7, cp + dir * 5.0, edge2, 1.5)
+	elif stype == "slash":
+		var a0: float = dir.angle() - deg_to_rad(float(sk.arc) * 0.5)
+		var a1: float = dir.angle() + deg_to_rad(float(sk.arc) * 0.5)
+		var rad: float = float(sk.range) + float(h.radius)
+		var pts := PackedVector2Array([h.pos])
+		for i in range(13):
+			var a: float = lerpf(a0, a1, float(i) / 12.0)
+			pts.append(h.pos + Vector2(cos(a), sin(a)) * rad)
+		var f3 := col
+		f3.a = 0.2
+		ci.draw_colored_polygon(pts, f3)
+		var e3 := col.lightened(0.4)
+		e3.a = 0.9
+		ci.draw_polyline(_arc_points(h.pos, rad, a0, a1, 12), e3, 2.0)
+		ci.draw_line(h.pos, h.pos + Vector2(cos(a0), sin(a0)) * rad, e3, 1.0)
+		ci.draw_line(h.pos, h.pos + Vector2(cos(a1), sin(a1)) * rad, e3, 1.0)
+	elif stype == "aoe":
+		var rad2: float = float(sk.radius)
+		var f4 := col
+		f4.a = 0.2
+		_ellipse(ci, tp, rad2, rad2, f4, 22)
+		var e4 := col.lightened(0.35)
+		e4.a = 0.95
+		_draw_ring_px(ci, tp, rad2, 2.0, e4, 22)
+		# tether from hero to target
+		var tc := col
+		tc.a = 0.45
+		ci.draw_line(h.pos, tp, tc, 1.0)
+		ci.draw_line(tp - Vector2(4, 0), tp + Vector2(4, 0), e4, 1.5)
+		ci.draw_line(tp - Vector2(0, 4), tp + Vector2(0, 4), e4, 1.5)
+	elif stype == "self_aoe" or stype == "heal":
+		var rad3: float = float(sk.radius)
+		var f5 := col
+		f5.a = 0.18
+		_ellipse(ci, h.pos, rad3, rad3, f5, 24)
+		var e5 := col.lightened(0.35)
+		e5.a = 0.9
+		_draw_ring_px(ci, h.pos, rad3, 2.0, e5, 24)
+		# friendly / enemy tick marks around the ring
+		for i in range(8):
+			var a5: float = TAU * float(i) / 8.0 + g.time
+			var d5: Vector2 = Vector2(cos(a5), sin(a5))
+			ci.draw_line(h.pos + d5 * (rad3 - 4.0), h.pos + d5 * (rad3 + 2.0), e5, 1.5)
+
+
+static func _arc_points(c: Vector2, r: float, a0: float, a1: float, n: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(n + 1):
+		var a: float = lerpf(a0, a1, float(i) / float(n))
+		pts.append(c + Vector2(cos(a), sin(a)) * r)
+	return pts
+
+
+# ===========================================================================
+# clouds + debug
+# ===========================================================================
+static func _draw_clouds(ci: CanvasItem, g) -> void:
+	var tex := Art.tex("clouds")
+	if tex == null:
+		return
+	var off: float = fmod(g.cloud_off, 480.0)
+	for layer in range(2):
+		var shift: float = off if layer == 0 else fmod(off * 0.62 + 173.0, 480.0)
+		var mod := Color(1, 1, 1, 0.5 if layer == 0 else 0.34)
+		for k in range(0, 6):
+			var x: float = round(-shift + float(k) * 480.0)
+			ci.draw_texture(tex, Vector2(x, 0.0), mod)
+
+
+static func _draw_debug(ci: CanvasItem, g) -> void:
+	# lane polyline + waypoint routes
+	var lp := PackedVector2Array(Data.LANE_POINTS)
+	ci.draw_polyline(lp, Color(1.0, 1.0, 0.2, 0.85), 1.5)
+	for i in range(lp.size()):
+		ci.draw_rect(Rect2(lp[i].x - 2.0, lp[i].y - 2.0, 4.0, 4.0), Color(1.0, 0.4, 0.9, 0.9), true)
+	var rb := PackedVector2Array(g.route_blue)
+	ci.draw_polyline(rb, Color(0.3, 1.0, 1.0, 0.7), 1.0)
+	for pt in g.route_blue:
+		ci.draw_circle(pt, 2.0, Color(0.5, 1.0, 1.0, 0.9))
+	var rr := PackedVector2Array(g.route_red)
+	ci.draw_polyline(rr, Color(1.0, 0.5, 0.3, 0.7), 1.0)
+	for pt in g.route_red:
+		ci.draw_circle(pt, 2.0, Color(1.0, 0.6, 0.4, 0.9))
+	# structure ranges and aggro lines
+	for s in g.structures:
+		if not s.alive:
+			continue
+		var col: Color = Data.TEAM_COLOR[s.team]
+		col.a = 0.55
+		ci.draw_arc(s.pos, float(s.range), 0.0, TAU, 40, col, 1.0)
+		_draw_ring_px(ci, s.pos, float(s.radius), 1.5, Color(1, 1, 1, 0.8), 16)
+		if s.target != null and s.target.alive:
+			ci.draw_line(s.pos, s.target.pos, Color(1.0, 0.3, 0.3, 0.7), 1.0)
+		if s.aggro_target != null and s.aggro_target.alive and s.aggro_t > 0.0:
+			ci.draw_line(s.pos, s.aggro_target.pos, Color(1.0, 0.9, 0.2, 0.85), 1.5)
+	# heroes: collision, reach, AI state
+	for h in g.heroes:
+		if not h.alive:
+			continue
+		_draw_ring_px(ci, h.pos, float(h.radius), 1.0, Color(1, 1, 1, 0.65), 12)
+		ci.draw_arc(h.pos, float(Data.HEROES[h.kind].reach), 0.0, TAU, 36, Color(1, 1, 1, 0.32), 1.0)
+		var s2: String = "%s %s %d%%" % ["P" if h.is_player else "B", str(h.ai_state).to_upper(), int(round(100.0 * float(h.hp) / float(h.max_hp)))]
+		Art.text(ci, s2, h.pos + Vector2(0.0, -46.0), Color(0.85, 1.0, 0.85, 0.95), 1, 1, true)
+		if h.target != null and h.target.alive:
+			ci.draw_line(h.pos, h.target.pos, Color(0.4, 1.0, 0.5, 0.6), 1.0)
+	# minions collision + target
+	for m in g.minions:
+		if not m.alive:
+			continue
+		_draw_ring_px(ci, m.pos, float(m.radius), 1.0, Color(1, 1, 1, 0.35), 8)
+		if m.target != null and m.target.alive:
+			ci.draw_line(m.pos, m.target.pos, Color(0.6, 0.85, 1.0, 0.35), 1.0)
+	# fountains and zone radii
+	for f in Data.FOUNTAINS:
+		ci.draw_arc(f, Data.FOUNTAIN_RADIUS, 0.0, TAU, 44, Color(0.6, 1.0, 0.8, 0.6), 1.0)
+	# camera view rect
+	var vp: Vector2 = g._vp()
+	ci.draw_rect(Rect2(g.cam_pos - vp * 0.5, vp), Color(1, 1, 1, 0.6), false, 1.0)

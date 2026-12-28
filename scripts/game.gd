@@ -1,0 +1,1866 @@
+extends Node2D
+## Emerald Lanes - main controller: match state, simulation, bots, input and drawing.
+
+const Data = preload("res://scripts/data.gd")
+const Art = preload("res://scripts/art.gd")
+const Hud = preload("res://scripts/hud.gd")
+const Render = preload("res://scripts/render.gd")
+
+enum State { MENU, PLAYING, PAUSED, ENDED }
+
+const STRUCT_BODY_R := 15.0
+const JOY_RADIUS := 34.0
+const AIM_RANGE := 56.0
+const AIM_DEAD := 8.0
+
+var state: int = State.MENU
+var time := 0.0
+var wave_index := 0
+var wave_timer := 0.0
+var next_id := 1
+
+var heroes: Array = []
+var minions: Array = []
+var structures: Array = []
+var projectiles: Array = []
+var zones: Array = []
+var fx: Array = []
+var ftexts: Array = []
+var messages: Array = []
+var team_kills := [0, 0]
+var winner := -1
+var match_over_t := 0.0
+
+var player = null
+var route_blue: Array = []
+var route_red: Array = []
+
+# nodes
+var cam: Camera2D = null
+var hud_layer: CanvasLayer = null
+var hud: Control = null
+
+# camera
+var cam_pos := Vector2(176.0, 180.0)
+var shake := 0.0
+
+# touch input
+var joy_active := false
+var joy_touch := -1
+var joy_origin := Vector2.ZERO
+var joy_pos := Vector2.ZERO
+var joy_vec := Vector2.ZERO
+var aim_touch := -1
+var aim_skill := -1
+var aim_vec := Vector2.ZERO
+var aim_btn_pos := Vector2.ZERO
+var skill_flash := [0.0, 0.0, 0.0]
+var atk_flash := 0.0
+var mouse_pos := Vector2.ZERO
+var mouse_active := false
+
+# misc
+var debug_overlay := false
+var debug_autoplay := false
+var menu_t := 0.0
+var cloud_off := 0.0
+var match_count := 0
+var bot_rng := RandomNumberGenerator.new()
+var lane_segs: Array = []
+
+
+func _ready() -> void:
+	Art.tex("bg")
+	_build_lane_segments()
+	cam = Camera2D.new()
+	cam.name = "Camera"
+	add_child(cam)
+	cam.make_current()
+	cam.position = cam_pos
+	cam.position_smoothing_enabled = false
+	cam.ignore_rotation = true
+	hud_layer = CanvasLayer.new()
+	hud_layer.name = "HudLayer"
+	add_child(hud_layer)
+	hud = Hud.new()
+	hud.name = "Hud"
+	hud.game = self
+	hud_layer.add_child(hud)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.position = Vector2.ZERO
+	get_viewport().size_changed.connect(_on_viewport_resized)
+	_on_viewport_resized()
+	_reset_match()
+	state = State.MENU
+	queue_redraw()
+
+
+func _on_viewport_resized() -> void:
+	if hud != null:
+		hud.position = Vector2.ZERO
+		hud.size = _vp()
+
+
+func _vp() -> Vector2:
+	return get_viewport_rect().size
+
+
+func _next_id() -> int:
+	next_id += 1
+	return next_id
+
+
+func _build_lane_segments() -> void:
+	lane_segs.clear()
+	for i in range(Data.LANE_POINTS.size() - 1):
+		var a: Vector2 = Data.LANE_POINTS[i]
+		var b: Vector2 = Data.LANE_POINTS[i + 1]
+		var d: Vector2 = b - a
+		lane_segs.append([a.x, a.y, d.x, d.y, 1.0 / (d.x * d.x + d.y * d.y)])
+
+
+func _dist_to_lane(p: Vector2) -> float:
+	var best := 1e12
+	for s in lane_segs:
+		var dx: float = p.x - s[0]
+		var dy: float = p.y - s[1]
+		var t: float = (dx * s[2] + dy * s[3]) * s[4]
+		t = clampf(t, 0.0, 1.0)
+		var px: float = dx - s[2] * t
+		var py: float = dy - s[3] * t
+		var d2: float = px * px + py * py
+		if d2 < best:
+			best = d2
+	return sqrt(best)
+
+
+func _lane_y_at(x: float) -> float:
+	var pts: Array = Data.LANE_POINTS
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		if x >= a.x and x <= b.x:
+			var t: float = (x - a.x) / maxf(0.001, b.x - a.x)
+			return lerpf(a.y, b.y, t)
+	if x < pts[0].x:
+		return pts[0].y
+	return pts[pts.size() - 1].y
+
+
+func _is_walkable(p: Vector2, r: float) -> bool:
+	if p.y < Data.WALK_Y_MIN or p.y > Data.WALK_Y_MAX:
+		return false
+	for c in Data.PLAZA_CENTERS:
+		var dx: float = (p.x - c.x) / (Data.PLAZA_RX - r)
+		var dy: float = (p.y - c.y) / (Data.PLAZA_RY - r)
+		if dx * dx + dy * dy <= 1.0:
+			return true
+	return _dist_to_lane(p) <= Data.WALK_LANE_HALF - r * 0.5
+
+
+# ===========================================================================
+# match setup / state transitions
+# ===========================================================================
+func _reset_match() -> void:
+	match_count += 1
+	time = 0.0
+	wave_index = 0
+	wave_timer = Data.FIRST_WAVE_DELAY
+	next_id = 1
+	heroes.clear()
+	minions.clear()
+	structures.clear()
+	projectiles.clear()
+	zones.clear()
+	fx.clear()
+	ftexts.clear()
+	messages.clear()
+	team_kills = [0, 0]
+	winner = -1
+	match_over_t = 0.0
+	shake = 0.0
+	joy_active = false
+	joy_touch = -1
+	joy_vec = Vector2.ZERO
+	aim_touch = -1
+	aim_skill = -1
+	aim_vec = Vector2.ZERO
+	for i in range(3):
+		skill_flash[i] = 0.0
+	bot_rng.seed = 424242 + match_count * 7919
+	route_blue = Data.MINION_ROUTE.duplicate()
+	route_red = []
+	for i in range(Data.MINION_ROUTE.size() - 2, -1, -1):
+		route_red.append(Data.MINION_ROUTE[i])
+	route_red.append(Vector2(210.0, 183.0))
+
+	for sd in Data.STRUCTURES:
+		structures.append({
+			"id": _next_id(), "cls": sd.cls, "kind": sd.cls, "team": sd.team, "tier": int(sd.get("tier", 0)),
+			"pos": sd.pos, "radius": STRUCT_BODY_R, "hp": float(sd.hp), "max_hp": float(sd.hp), "dmg": float(sd.dmg),
+			"range": float(sd.range), "rate": float(sd.rate), "sprite_row": int(sd.sprite_row), "alive": true,
+			"vulnerable": true, "atk_cd": 0.6, "target": null, "aggro_target": null, "aggro_t": 0.0,
+			"is_struct": true, "immune_text_t": -10.0, "face_sign": 1,
+		})
+
+	var blue_spawns := [Vector2(116.0, 180.0), Vector2(124.0, 155.0), Vector2(124.0, 205.0)]
+	var red_spawns := [Vector2(1804.0, 180.0), Vector2(1796.0, 155.0), Vector2(1796.0, 205.0)]
+	player = _make_hero("bramble", 0, blue_spawns[0], true)
+	heroes.append(player)
+	heroes.append(_make_hero("tide", 0, blue_spawns[1], false))
+	heroes.append(_make_hero("ember", 0, blue_spawns[2], false))
+	heroes.append(_make_hero("ember", 1, red_spawns[0], false))
+	heroes.append(_make_hero("tide", 1, red_spawns[1], false))
+	heroes.append(_make_hero("bramble", 1, red_spawns[2], false))
+	_update_vulnerability()
+	cam_pos = _camera_target()
+
+
+func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dictionary:
+	var hd: Dictionary = Data.HEROES[kind]
+	var max_hp: float = Data.hero_max_hp(kind, 1)
+	var retreat_at: float = float(hd.bot.retreat) + bot_rng.randf_range(-0.03, 0.04)
+	return {
+		"id": _next_id(), "cls": "hero", "kind": kind, "name": hd.name, "team": team, "is_player": is_player,
+		"pos": pos, "radius": float(hd.radius), "facing": Vector2(1.0, 0.0) if team == Data.BLUE else Vector2(-1.0, 0.0),
+		"face_sign": 1 if team == Data.BLUE else -1, "hp": max_hp, "max_hp": max_hp, "level": 1, "xp": 0.0,
+		"gold": 0, "kills": 0, "deaths": 0, "assists": 0, "alive": true, "respawn_t": 0.0,
+		"cd": [0.0, 0.0, 0.0], "atk_cd": 0.0, "shield": 0.0, "shield_t": 0.0, "slow_t": 0.0, "slow_amt": 0.0,
+		"last_combat_t": -99.0, "last_attacker": null, "target": null, "move": Vector2.ZERO, "moving": false,
+		"anim_t": 0.0, "attack_anim_t": 0.0, "cast_anim_t": 0.0, "hit_flash_t": 0.0,
+		"ai_state": "lane", "ai_skill_wait": 0.0, "retreat_at": retreat_at, "engage": float(hd.bot.engage),
+		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
+	}
+
+
+func start_match() -> void:
+	_reset_match()
+	state = State.PLAYING
+	_add_message("BATTLE START - DESTROY THE RED CORE", Data.GOLD, 3.2)
+	if player != null:
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "GO!", Data.GOLD, 1.0, 2)
+
+
+func _set_paused(v: bool) -> void:
+	if v and state == State.PLAYING:
+		state = State.PAUSED
+		joy_active = false
+		joy_touch = -1
+		joy_vec = Vector2.ZERO
+		aim_touch = -1
+		aim_skill = -1
+		aim_vec = Vector2.ZERO
+	elif not v and state == State.PAUSED:
+		state = State.PLAYING
+
+
+func _end_match() -> void:
+	if state == State.ENDED:
+		return
+	state = State.ENDED
+	joy_active = false
+	joy_touch = -1
+	joy_vec = Vector2.ZERO
+	aim_touch = -1
+	aim_skill = -1
+	aim_vec = Vector2.ZERO
+
+
+func _process(delta: float) -> void:
+	var dt: float = minf(delta, 0.05)
+	menu_t += dt
+	cloud_off = fmod(cloud_off + dt * 5.0, 480.0)
+	if state == State.PLAYING:
+		_update_match(dt)
+	elif state == State.ENDED:
+		_update_ambient(dt)
+	_update_camera(dt)
+	for i in range(3):
+		if skill_flash[i] > 0.0:
+			skill_flash[i] = maxf(0.0, skill_flash[i] - dt)
+	if atk_flash > 0.0:
+		atk_flash = maxf(0.0, atk_flash - dt)
+	queue_redraw()
+	if hud != null:
+		hud.queue_redraw()
+
+
+func _update_ambient(dt: float) -> void:
+	if dt <= 0.0:
+		return
+	_fx_update(dt)
+	if state == State.ENDED:
+		match_over_t += dt
+
+
+func _update_match(dt: float) -> void:
+	time += dt
+	wave_timer -= dt
+	if wave_timer <= 0.0:
+		wave_index += 1
+		_spawn_wave()
+		wave_timer += Data.WAVE_INTERVAL
+	_update_vulnerability()
+	_update_structures(dt)
+	_update_heroes(dt)
+	_update_minions(dt)
+	_update_zones(dt)
+	_update_projectiles(dt)
+	_resolve_overlaps()
+	_cleanup()
+	_fx_update(dt)
+	if winner >= 0:
+		match_over_t += dt
+		if match_over_t >= 1.8:
+			_end_match()
+
+
+# ===========================================================================
+# input
+# ===========================================================================
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_touch_down(int(event.index), event.position)
+		else:
+			_touch_up(int(event.index), event.position)
+	elif event is InputEventScreenDrag:
+		_touch_move(int(event.index), event.position)
+	elif event is InputEventMouseMotion:
+		mouse_pos = event.position
+		mouse_active = true
+	elif event is InputEventKey:
+		if event.pressed and not event.echo:
+			_key_down(int(event.keycode))
+
+
+func _touch_down(idx: int, pos: Vector2) -> void:
+	match state:
+		State.MENU:
+			var lm: Dictionary = Data.hud_layout(_vp())
+			if (lm.start as Rect2).grow(8.0).has_point(pos):
+				start_match()
+		State.ENDED:
+			var le: Dictionary = Data.hud_layout(_vp())
+			if (le.again as Rect2).grow(8.0).has_point(pos):
+				start_match()
+		State.PAUSED:
+			var lp: Dictionary = Data.hud_layout(_vp())
+			if (lp.resume as Rect2).grow(6.0).has_point(pos):
+				_set_paused(false)
+			elif (lp.restart as Rect2).grow(6.0).has_point(pos):
+				start_match()
+		State.PLAYING:
+			var l: Dictionary = Data.hud_layout(_vp())
+			if (l.pause as Rect2).grow(4.0).has_point(pos):
+				_set_paused(true)
+				return
+			var skills: Array = l.skills
+			for k in range(3):
+				if pos.distance_to(skills[k]) <= float(l.skill_r) + 7.0:
+					if aim_touch == -1:
+						_begin_aim(idx, k, skills[k])
+					return
+			if pos.distance_to(l.atk) <= float(l.atk_r) + 4.0:
+				_toggle_target_mode()
+				return
+			if not joy_active:
+				joy_active = true
+				joy_touch = idx
+				joy_origin = pos
+				joy_pos = pos
+				joy_vec = Vector2.ZERO
+
+
+func _touch_move(idx: int, pos: Vector2) -> void:
+	if idx == joy_touch and joy_active:
+		joy_pos = pos
+		var d: Vector2 = pos - joy_origin
+		joy_vec = d.limit_length(JOY_RADIUS) / JOY_RADIUS
+	elif idx == aim_touch:
+		aim_vec = pos - aim_btn_pos
+
+
+func _touch_up(idx: int, pos: Vector2) -> void:
+	if idx == joy_touch:
+		joy_active = false
+		joy_touch = -1
+		joy_vec = Vector2.ZERO
+		return
+	if idx == aim_touch:
+		var k: int = aim_skill
+		var vec: Vector2 = pos - aim_btn_pos
+		aim_touch = -1
+		aim_skill = -1
+		aim_vec = Vector2.ZERO
+		if state == State.PLAYING and player != null and player.alive and not debug_autoplay:
+			_player_cast(k, vec)
+
+
+func _begin_aim(idx: int, k: int, btn: Vector2) -> void:
+	if player == null or not player.alive:
+		return
+	if player.cd[k] > 0.0:
+		skill_flash[k] = 0.3
+		return
+	aim_touch = idx
+	aim_skill = k
+	aim_vec = Vector2.ZERO
+	aim_btn_pos = btn
+
+
+func _joy_move() -> Vector2:
+	if not joy_active:
+		return Vector2.ZERO
+	var ln: float = joy_vec.length()
+	if ln < 0.14:
+		return Vector2.ZERO
+	var mag: float = clampf((ln - 0.1) / 0.7, 0.0, 1.0)
+	return joy_vec / ln * mag
+
+
+func _dir_from_aim(vec: Vector2) -> Vector2:
+	if player == null:
+		return Vector2.RIGHT
+	if vec.length() > AIM_DEAD:
+		return vec.normalized()
+	var jm: Vector2 = _joy_move()
+	if jm.length() > 0.2:
+		return jm.normalized()
+	if player.facing.length() > 0.1:
+		return player.facing.normalized()
+	return Vector2.RIGHT
+
+
+func _aim_aoe_t(sk: Dictionary, vec: Vector2) -> float:
+	if vec.length() > AIM_DEAD:
+		return clampf(vec.length() / AIM_RANGE, 0.28, 1.0)
+	if sk.type == "self_aoe" or sk.type == "heal":
+		return 0.0
+	return 0.72
+
+
+func _player_cast(k: int, vec: Vector2) -> void:
+	if player == null or not player.alive:
+		return
+	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+	var dir: Vector2 = _dir_from_aim(vec)
+	var tp: Vector2 = player.pos + dir * (float(sk.get("range", 60.0)) * _aim_aoe_t(sk, vec))
+	if not _cast_skill(player, k, dir, tp):
+		skill_flash[k] = 0.25
+
+
+func _toggle_target_mode() -> void:
+	if player == null:
+		return
+	player.target_mode = 1 - player.target_mode
+	atk_flash = 0.3
+	_add_ftext(player.pos + Vector2(0.0, -30.0), "FOCUS HERO" if player.target_mode == 1 else "AUTO TARGET", Data.GOLD, 0.9, 1)
+
+
+func _key_down(key: int) -> void:
+	match key:
+		KEY_F3:
+			debug_overlay = not debug_overlay
+		KEY_ESCAPE, KEY_P:
+			if state == State.PLAYING:
+				_set_paused(true)
+			elif state == State.PAUSED:
+				_set_paused(false)
+		KEY_ENTER, KEY_KP_ENTER:
+			if state == State.MENU or state == State.ENDED:
+				start_match()
+			elif state == State.PAUSED:
+				_set_paused(false)
+		KEY_R:
+			if state == State.PAUSED or state == State.ENDED:
+				start_match()
+		KEY_SPACE:
+			if state == State.PLAYING:
+				_toggle_target_mode()
+		KEY_1, KEY_KP_1:
+			_key_cast(0)
+		KEY_2, KEY_KP_2:
+			_key_cast(1)
+		KEY_3, KEY_KP_3:
+			_key_cast(2)
+
+
+func _key_cast(k: int) -> void:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return
+	if player.cd[k] > 0.0:
+		skill_flash[k] = 0.3
+		return
+	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+	var dir: Vector2 = _dir_from_aim(Vector2.ZERO)
+	var tp: Vector2 = player.pos + dir * (float(sk.get("range", 60.0)) * 0.72)
+	if mouse_active:
+		var mw: Vector2 = _screen_to_world(mouse_pos)
+		var d: Vector2 = mw - player.pos
+		if d.length() > 4.0:
+			dir = d.normalized()
+			tp = mw
+	if not _cast_skill(player, k, dir, tp):
+		skill_flash[k] = 0.25
+
+
+func _screen_to_world(sp: Vector2) -> Vector2:
+	return cam.position + (sp - _vp() * 0.5)
+
+
+# ===========================================================================
+# camera + wave spawning + structures
+# ===========================================================================
+func _camera_target() -> Vector2:
+	var vp: Vector2 = _vp()
+	if state == State.MENU:
+		var t: float = menu_t * 0.25
+		return Vector2(500.0 + sin(t * 0.33) * 210.0, 176.0 + sin(t * 0.45) * 5.0)
+	var target := Vector2(960.0, 180.0)
+	if player != null:
+		if player.alive:
+			target = Vector2(player.pos.x, lerpf(180.0, player.pos.y, 0.55))
+		else:
+			target = Vector2(player.pos.x, 180.0)
+	target.x = clampf(target.x, vp.x * 0.5, Data.WORLD.x - vp.x * 0.5)
+	if vp.x >= Data.WORLD.x:
+		target.x = Data.WORLD.x * 0.5
+	target.y = clampf(target.y, vp.y * 0.5, Data.WORLD.y - vp.y * 0.5)
+	if vp.y >= Data.WORLD.y:
+		target.y = Data.WORLD.y * 0.5
+	return target
+
+
+func _update_camera(dt: float) -> void:
+	var target: Vector2 = _camera_target()
+	if state == State.MENU:
+		cam_pos = target
+		shake = 0.0
+		cam.position = cam_pos.round()
+		return
+	var k: float = 1.0 - exp(-dt * 7.0)
+	cam_pos = cam_pos.lerp(target, k)
+	if shake > 0.0:
+		shake = maxf(0.0, shake - dt * 18.0)
+	if (state == State.PLAYING or state == State.ENDED) and shake > 0.5:
+		var so: Vector2 = Vector2(sin(time * 83.0), cos(time * 71.0)) * shake
+		cam.position = cam_pos.round() + so.round()
+	else:
+		cam.position = cam_pos.round()
+
+
+func _update_vulnerability() -> void:
+	var outer_alive := [false, false]
+	var inner_alive := [false, false]
+	for s in structures:
+		if s.alive and s.cls == "tower":
+			if s.tier == 0:
+				outer_alive[s.team] = true
+			else:
+				inner_alive[s.team] = true
+	for s in structures:
+		if s.cls == "tower":
+			s.vulnerable = (s.tier == 0) or not outer_alive[s.team]
+		elif s.cls == "core":
+			s.vulnerable = not inner_alive[s.team]
+
+
+func _spawn_wave() -> void:
+	var w: int = wave_index
+	# destroying an enemy tower empowers your future waves (snowball / closing tool)
+	var empower := [0, 0]
+	for s in structures:
+		if s.alive or s.cls != "tower":
+			continue
+		empower[1 - s.team] += 1
+	var siege_wave: bool = w % 3 == 0
+	if siege_wave:
+		_add_message("SIEGE WAVE INCOMING", Data.GOLD, 2.4)
+	var y_off := [-11.0, 1.0, 12.0, -5.0, 7.0, -3.0, 5.0]
+	for team in range(2):
+		var tl: int = int(empower[team])
+		var hp_mult: float = (1.0 + 0.05 * float(w - 1)) * (1.0 + 0.20 * float(tl))
+		var dmg_mult: float = (1.0 + 0.03 * float(w - 1)) * (1.0 + 0.10 * float(tl))
+		var kinds := ["melee", "melee", "melee", "caster"]
+		if siege_wave:
+			kinds.append("siege")
+		if tl >= 1:
+			kinds.append("siege")
+		if tl >= 2:
+			kinds.append("melee")
+		var dirn: float = 1.0 if team == Data.BLUE else -1.0
+		var base_x: float = 236.0 if team == Data.BLUE else 1696.0
+		var route: Array = route_blue if team == Data.BLUE else route_red
+		for i in range(kinds.size()):
+			var kind: String = kinds[i]
+			var y: float = 180.0 + float(y_off[i % y_off.size()])
+			var x: float = base_x + dirn * (float(i) * 9.0 - 12.0)
+			_spawn_minion(team, kind, Vector2(x, y), hp_mult, dmg_mult, route)
+
+
+func _spawn_minion(team: int, kind: String, pos: Vector2, hp_mult: float, dmg_mult: float, route: Array) -> void:
+	var md: Dictionary = Data.MINIONS[kind]
+	var hp: float = float(md.hp) * hp_mult
+	minions.append({
+		"id": _next_id(), "cls": "minion", "kind": kind, "team": team, "pos": pos, "radius": float(md.radius),
+		"hp": hp, "max_hp": hp, "dmg": float(md.dmg) * dmg_mult, "reach": float(md.reach), "aggro": float(md.aggro),
+		"rate": float(md.rate), "speed": float(md.speed), "gold": int(md.gold), "xp": int(md.xp), "proj": md.proj,
+		"struct_mult": float(md.struct_mult), "sheet_row": int(md.sheet_row), "alive": true, "atk_cd": 0.3,
+		"target": null, "wp": 0, "route": route, "facing": Vector2(1.0 if team == Data.BLUE else -1.0, 0.0),
+		"face_sign": 1 if team == Data.BLUE else -1, "moving": false, "anim_t": bot_rng.randf_range(0.0, 1.0),
+		"slow_t": 0.0, "slow_amt": 0.0, "hit_flash_t": 0.0,
+	})
+
+
+func _in_struct_range(s: Dictionary, e) -> bool:
+	return e.alive and e.pos.distance_to(s.pos) <= float(s.range) + float(e.radius)
+
+
+func _update_structures(dt: float) -> void:
+	for s in structures:
+		if not s.alive:
+			continue
+		if s.atk_cd > 0.0:
+			s.atk_cd = maxf(0.0, s.atk_cd - dt)
+		if s.aggro_t > 0.0:
+			s.aggro_t -= dt
+			if s.aggro_t <= 0.0:
+				s.aggro_target = null
+		if s.target != null and (not s.target.alive or not _in_struct_range(s, s.target)):
+			s.target = null
+		if s.atk_cd <= 0.0:
+			if s.target == null:
+				s.target = _structure_pick_target(s)
+			if s.target != null:
+				_structure_fire(s, s.target)
+				s.atk_cd = float(s.rate)
+
+
+func _structure_pick_target(s: Dictionary):
+	if s.aggro_target != null and s.aggro_target.alive and _in_struct_range(s, s.aggro_target):
+		return s.aggro_target
+	var best = null
+	var best_d := 1e9
+	for m in minions:
+		if m.team == s.team or not m.alive:
+			continue
+		var d: float = m.pos.distance_to(s.pos) - float(m.radius)
+		if d <= float(s.range) and d < best_d:
+			best = m
+			best_d = d
+	if best != null:
+		return best
+	for h in heroes:
+		if h.team == s.team or not h.alive:
+			continue
+		var d: float = h.pos.distance_to(s.pos) - float(h.radius)
+		if d <= float(s.range) and d < best_d:
+			best = h
+			best_d = d
+	return best
+
+
+func _structure_fire(s: Dictionary, tgt) -> void:
+	var sz: float = 30.0 if s.cls == "tower" else 24.0
+	var muzzle := Vector2(s.pos.x, s.pos.y - sz)
+	projectiles.append({
+		"id": _next_id(), "team": s.team, "src": s, "target": tgt, "pos": muzzle, "dir": Vector2.RIGHT,
+		"speed": 250.0, "dmg": float(s.dmg), "kind": "tower_shot" if s.cls == "tower" else "core_shot",
+		"homing": true, "life": 2.5, "radius": 5.0, "color": Data.TEAM_COLOR[s.team], "core": Data.TEAM_LIGHT[s.team],
+		"dead": false, "is_basic": false, "struct_mult": 1.0,
+	})
+	_add_fx({"type": "hit", "pos": muzzle, "color": Data.TEAM_LIGHT[s.team], "t": 0.0, "dur": 0.16, "size": 1.0})
+
+
+# ===========================================================================
+# heroes
+# ===========================================================================
+func _deflect_structures(e, disp: Vector2) -> Vector2:
+	var r: float = float(e.radius)
+	for s in structures:
+		if not s.alive:
+			continue
+		var min_d: float = STRUCT_BODY_R + r + 1.5
+		var rel: Vector2 = e.pos - s.pos
+		var d: float = rel.length()
+		if d > min_d + 40.0:
+			continue
+		var np: Vector2 = e.pos + disp
+		var rel2: Vector2 = np - s.pos
+		var d2: float = rel2.length()
+		if d2 >= min_d:
+			continue
+		var n: Vector2 = rel / d if d > 0.01 else Vector2(0.0, 1.0)
+		var dir2: Vector2 = rel2 / maxf(d2, 0.001)
+		var projected: Vector2 = s.pos + dir2 * min_d
+		var nd: Vector2 = projected - e.pos
+		if nd.length() < disp.length() * 0.3:
+			# head-on: slide along the tangent, preferring the forward / lane-centre side
+			var t := Vector2(-n.y, n.x)
+			if t.dot(disp) < 0.0:
+				t = -t
+			if absf(t.dot(disp)) < 0.06 * disp.length():
+				var want_y: float = _lane_y_at(e.pos.x)
+				if absf(want_y - e.pos.y) > 2.0 and t.y * signf(want_y - e.pos.y) < 0.0:
+					t = -t
+			nd = t * disp.length()
+		disp = nd
+	return disp
+
+
+func _move_entity(e, disp: Vector2) -> void:
+	if disp == Vector2.ZERO:
+		return
+	disp = _deflect_structures(e, disp)
+	var old: Vector2 = e.pos
+	var np: Vector2 = old + disp
+	np.x = clampf(np.x, 24.0, Data.WORLD.x - 24.0)
+	np.y = clampf(np.y, Data.WALK_Y_MIN, Data.WALK_Y_MAX)
+	if _is_walkable(np, float(e.radius)):
+		e.pos = np
+		return
+	var nx := Vector2(np.x, old.y)
+	if _is_walkable(nx, float(e.radius)):
+		e.pos = nx
+		return
+	var ny := Vector2(old.x, np.y)
+	if _is_walkable(ny, float(e.radius)):
+		e.pos = ny
+
+
+func _update_heroes(dt: float) -> void:
+	for h in heroes:
+		for k in range(3):
+			if h.cd[k] > 0.0:
+				h.cd[k] = maxf(0.0, float(h.cd[k]) - dt)
+		if h.atk_cd > 0.0:
+			h.atk_cd = maxf(0.0, float(h.atk_cd) - dt)
+		if h.shield_t > 0.0:
+			h.shield_t = maxf(0.0, float(h.shield_t) - dt)
+			if h.shield_t <= 0.0:
+				h.shield = 0.0
+		if h.slow_t > 0.0:
+			h.slow_t = maxf(0.0, float(h.slow_t) - dt)
+			if h.slow_t <= 0.0:
+				h.slow_amt = 0.0
+		if h.hit_flash_t > 0.0:
+			h.hit_flash_t = maxf(0.0, float(h.hit_flash_t) - dt)
+		if h.attack_anim_t > 0.0:
+			h.attack_anim_t = maxf(0.0, float(h.attack_anim_t) - dt)
+		if h.cast_anim_t > 0.0:
+			h.cast_anim_t = maxf(0.0, float(h.cast_anim_t) - dt)
+		if not h.alive:
+			h.respawn_t -= dt
+			if h.respawn_t <= 0.0:
+				_respawn_hero(h)
+			continue
+		h.move = Vector2.ZERO
+		if h.is_player and not debug_autoplay:
+			_player_control(h, dt)
+		else:
+			_bot_control(h, dt)
+		var mv: Vector2 = h.move
+		if mv.length() > 1.0:
+			mv = mv.normalized()
+		h.moving = mv.length() > 0.12
+		if h.moving:
+			var spd: float = float(Data.HEROES[h.kind].speed) * (1.0 - float(h.slow_amt))
+			_move_entity(h, mv * spd * dt)
+			var aiming_here: bool = h.is_player and not debug_autoplay and aim_skill >= 0
+			if not aiming_here:
+				h.facing = mv.normalized()
+			h.anim_t += dt
+		if h.facing.x > 0.1:
+			h.face_sign = 1
+		elif h.facing.x < -0.1:
+			h.face_sign = -1
+		if h.atk_cd <= 0.0:
+			_hero_try_attack(h)
+		# fountain + passive regeneration
+		var fdist: float = h.pos.distance_to(h.fountain)
+		if fdist <= Data.FOUNTAIN_RADIUS:
+			h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.14 * dt)
+		elif time - float(h.last_combat_t) > 4.0:
+			h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.012 * dt)
+
+
+func _player_control(h, _dt: float) -> void:
+	var mv: Vector2 = _joy_move()
+	var kb := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		kb.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		kb.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		kb.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		kb.y += 1.0
+	if kb != Vector2.ZERO:
+		kb = kb.normalized()
+		if mv.length() < 0.2:
+			mv = kb
+	h.move = mv.limit_length(1.0)
+	if aim_skill >= 0 and aim_vec.length() > AIM_DEAD:
+		h.facing = aim_vec.normalized()
+	elif aim_skill < 0 and mv.length() > 0.15:
+		h.facing = mv.normalized()
+
+
+func _respawn_hero(h) -> void:
+	h.alive = true
+	h.max_hp = Data.hero_max_hp(h.kind, int(h.level))
+	h.hp = h.max_hp
+	h.shield = 0.0
+	h.shield_t = 0.0
+	h.slow_t = 0.0
+	h.slow_amt = 0.0
+	h.cd = [0.0, 0.0, 0.0]
+	h.atk_cd = 0.0
+	h.last_combat_t = -99.0
+	var dirx: float = 1.0 if h.team == Data.BLUE else -1.0
+	var ry_off: float = [-24.0, 0.0, 24.0][h.id % 3]
+	h.pos = h.fountain + Vector2(dirx * (28.0 + float(h.id % 2) * 8.0), ry_off)
+	h.facing = Vector2(dirx, 0.0)
+	h.face_sign = int(dirx)
+	h.ai_state = "lane"
+	h.ai_skill_wait = 0.4
+	h.target = null
+	h.move = Vector2.ZERO
+	h.attack_pref = 0
+	_add_fx({"type": "ring", "pos": h.pos, "color": Color(0.75, 0.95, 1.0), "t": 0.0, "dur": 0.5, "r0": 4.0, "r1": 30.0, "w": 2.0})
+	if h.is_player:
+		_add_message("RESPAWNED", Data.UI_DIM, 1.4)
+
+
+# ===========================================================================
+# minions
+# ===========================================================================
+func _minion_pick_target(m):
+	var best = null
+	var best_d := 1e9
+	for lst in [heroes, minions]:
+		for e in lst:
+			if e.team == m.team or not e.alive:
+				continue
+			var d: float = e.pos.distance_to(m.pos)
+			if d <= float(m.aggro) + float(e.radius) and d < best_d:
+				best = e
+				best_d = d
+	for s in structures:
+		if s.team == m.team or not s.alive or not s.vulnerable:
+			continue
+		var d: float = s.pos.distance_to(m.pos)
+		if d <= float(m.aggro) + float(s.radius) + 24.0 and d < best_d:
+			best = s
+			best_d = d
+	return best
+
+
+func _update_minions(dt: float) -> void:
+	for m in minions:
+		if not m.alive:
+			continue
+		if m.atk_cd > 0.0:
+			m.atk_cd -= dt
+		if m.slow_t > 0.0:
+			m.slow_t -= dt
+			if m.slow_t <= 0.0:
+				m.slow_amt = 0.0
+		if m.target != null:
+			var tc = m.target
+			if not tc.alive or tc.pos.distance_to(m.pos) > float(m.aggro) + float(tc.radius) + 34.0:
+				m.target = null
+		if m.target == null:
+			m.target = _minion_pick_target(m)
+		var moved := false
+		var t = m.target
+		if t != null:
+			var center_d: float = t.pos.distance_to(m.pos)
+			if center_d <= float(m.reach) + float(t.radius):
+				if center_d > 0.5:
+					m.facing = (t.pos - m.pos) / center_d
+				m.moving = false
+				if m.atk_cd <= 0.0:
+					m.atk_cd = float(m.rate)
+					var dmg: float = float(m.dmg)
+					if t.get("is_struct", false):
+						dmg *= float(m.struct_mult)
+					if m.proj == "":
+						_deal_damage(m, t, dmg, "basic", true)
+						_add_fx({"type": "hit", "pos": Vector2(lerpf(m.pos.x, t.pos.x, 0.62), lerpf(m.pos.y, t.pos.y, 0.62) - 6.0), "color": Color(1.0, 0.95, 0.8), "t": 0.0, "dur": 0.1, "size": 0.7})
+					else:
+						_spawn_minion_projectile(m, t, dmg)
+			else:
+				var dir: Vector2 = (t.pos - m.pos) / center_d
+				_move_entity(m, dir * float(m.speed) * (1.0 - float(m.slow_amt)) * dt)
+				m.facing = dir
+				m.moving = true
+				moved = true
+		else:
+			var route: Array = m.route
+			while m.wp < route.size() and m.pos.distance_to(route[m.wp]) < 10.0:
+				m.wp += 1
+			if m.wp < route.size():
+				var wp: Vector2 = route[m.wp]
+				var dirw: Vector2 = wp - m.pos
+				var ln: float = dirw.length()
+				if ln > 1.0:
+					dirw = dirw / ln
+					_move_entity(m, dirw * float(m.speed) * (1.0 - float(m.slow_amt)) * dt)
+					m.facing = dirw
+					m.moving = true
+					moved = true
+		if m.facing.x > 0.1:
+			m.face_sign = 1
+		elif m.facing.x < -0.1:
+			m.face_sign = -1
+		if moved:
+			m.anim_t += dt
+
+
+func _spawn_minion_projectile(m, t, dmg: float) -> void:
+	var kind: String = "minion_orb" if m.kind == "caster" else "siege_orb"
+	projectiles.append({
+		"id": _next_id(), "team": m.team, "src": m, "target": t, "pos": Vector2(m.pos.x, m.pos.y - 8.0), "dir": Vector2.RIGHT,
+		"speed": 250.0 if kind == "minion_orb" else 215.0, "dmg": dmg, "kind": kind, "homing": true, "life": 2.5,
+		"radius": 3.0 if kind == "minion_orb" else 5.0, "color": Data.TEAM_LIGHT[m.team], "core": Data.TEAM_COLOR[m.team],
+		"dead": false, "is_basic": true, "struct_mult": 1.0,
+	})
+
+
+# ===========================================================================
+# projectiles, zones, cleanup
+# ===========================================================================
+func _aim_offset(tgt) -> Vector2:
+	if tgt.cls == "hero":
+		return Vector2(0.0, -8.0)
+	if tgt.cls == "minion":
+		return Vector2(0.0, -8.0 if tgt.kind == "siege" else -4.0)
+	return Vector2(0.0, -14.0)
+
+
+func _line_hit(p) -> bool:
+	for lst in [heroes, minions]:
+		for e in lst:
+			if e.team == p.team or not e.alive or p.hit.has(e.id):
+				continue
+			if e.pos.distance_to(p.pos) <= float(p.radius) + float(e.radius) + 2.0:
+				p.hit[e.id] = true
+				_deal_damage(p.src, e, float(p.dmg), "skill", false)
+				_add_fx({"type": "hit", "pos": e.pos + Vector2(0.0, -8.0), "color": p.color, "t": 0.0, "dur": 0.16, "size": 1.2})
+				if not p.pierce:
+					return true
+	return false
+
+
+func _update_projectiles(dt: float) -> void:
+	for p in projectiles:
+		if p.dead:
+			continue
+		p.life -= dt
+		if p.life <= 0.0:
+			p.dead = true
+			continue
+		if p.homing:
+			var tgt = p.target
+			if tgt == null or not tgt.alive:
+				p.dead = true
+				continue
+			var aim: Vector2 = tgt.pos + _aim_offset(tgt)
+			var to: Vector2 = aim - p.pos
+			var dist: float = to.length()
+			var step: float = float(p.speed) * dt
+			if dist <= step + 4.0:
+				p.pos = aim
+				p.dead = true
+				_add_fx({"type": "hit", "pos": aim, "color": p.color, "t": 0.0, "dur": 0.14, "size": 0.9})
+				_deal_damage(p.src, tgt, float(p.dmg), "basic", p.is_basic)
+			else:
+				p.dir = to / dist
+				p.pos += p.dir * step
+		else:
+			var move: float = minf(float(p.speed) * dt, float(p.range_left))
+			var n: int = maxi(1, int(ceil(move / 7.0)))
+			for i in range(n):
+				if p.dead or p.range_left <= 0.0:
+					break
+				var sub: float = minf(move / float(n), float(p.range_left))
+				p.pos += p.dir * sub
+				p.range_left -= sub
+				if _line_hit(p):
+					p.dead = true
+					break
+			if not p.dead and p.range_left <= 0.0:
+				p.dead = true
+				_add_fx({"type": "hit", "pos": p.pos, "color": p.color, "t": 0.0, "dur": 0.12, "size": 1.0})
+	var out: Array = []
+	for p in projectiles:
+		if not p.dead:
+			out.append(p)
+	projectiles = out
+
+
+func _update_zones(dt: float) -> void:
+	for z in zones:
+		if z.done:
+			continue
+		z.t += dt
+		if z.t >= z.delay:
+			z.done = true
+			for lst in [heroes, minions]:
+				for e in lst:
+					if e.team == z.team or not e.alive:
+						continue
+					if e.pos.distance_to(z.pos) <= float(z.radius) + float(e.radius):
+						_deal_damage(z.src, e, float(z.dmg), "skill", false)
+						if z.slow > 0.0:
+							e.slow_t = maxf(float(e.slow_t), float(z.slow_time))
+							e.slow_amt = maxf(float(e.slow_amt), float(z.slow))
+			_add_fx({"type": "ring", "pos": z.pos, "color": z.color, "t": 0.0, "dur": 0.35, "r0": float(z.radius) * 0.55, "r1": float(z.radius) * 1.15, "w": 3.0})
+			_add_fx({"type": "burst", "pos": z.pos, "color": z.color, "t": 0.0, "dur": 0.45, "n": 16, "spd": 70.0, "seed": float(z.src.id) + z.t * 3.0, "size": 2.0})
+			_add_fx({"type": "flash", "pos": z.pos, "color": z.color, "t": 0.0, "dur": 0.2, "r": float(z.radius) * 0.9})
+			shake = maxf(shake, 1.5)
+	var out: Array = []
+	for z in zones:
+		if not z.done:
+			out.append(z)
+	zones = out
+
+
+func _resolve_overlaps() -> void:
+	for s in structures:
+		if not s.alive:
+			continue
+		for lst in [heroes, minions]:
+			for u in lst:
+				if not u.alive:
+					continue
+				var dv: Vector2 = u.pos - s.pos
+				var min_d: float = STRUCT_BODY_R + float(u.radius) + 1.0
+				var ln: float = dv.length()
+				if ln < min_d:
+					var dirv: Vector2 = dv / ln if ln > 0.01 else Vector2(0.0, 1.0)
+					var np: Vector2 = s.pos + dirv * min_d
+					if _is_walkable(np, float(u.radius)):
+						u.pos = np
+	var units: Array = []
+	for h in heroes:
+		if h.alive:
+			units.append(h)
+	for m in minions:
+		if m.alive:
+			units.append(m)
+	for i in range(units.size()):
+		var a = units[i]
+		for j in range(i + 1, units.size()):
+			var b = units[j]
+			var min_d2: float = (float(a.radius) + float(b.radius)) * 0.85
+			var dv2: Vector2 = b.pos - a.pos
+			var d2: float = dv2.length()
+			if d2 < min_d2 and d2 > 0.001:
+				var push: Vector2 = dv2 / d2 * (min_d2 - d2) * 0.5
+				var wa: float = 0.35 if a.cls == "hero" else 0.65
+				var wb: float = 0.35 if b.cls == "hero" else 0.65
+				var npa: Vector2 = a.pos - push * wa
+				var npb: Vector2 = b.pos + push * wb
+				if _is_walkable(npa, float(a.radius)):
+					a.pos = npa
+				if _is_walkable(npb, float(b.radius)):
+					b.pos = npb
+
+
+func _cleanup() -> void:
+	var out: Array = []
+	for m in minions:
+		if m.alive:
+			out.append(m)
+	minions = out
+
+
+# ===========================================================================
+# fx / floating text / messages
+# ===========================================================================
+func _fx_update(dt: float) -> void:
+	for f in fx:
+		f.t += dt
+	var fo: Array = []
+	for f in fx:
+		if f.t < f.dur:
+			fo.append(f)
+	fx = fo
+	for t in ftexts:
+		t.t += dt
+	var to: Array = []
+	for t in ftexts:
+		if t.t < t.dur:
+			to.append(t)
+	ftexts = to
+	for m in messages:
+		m.t += dt
+	var mo: Array = []
+	for m in messages:
+		if m.t < m.dur:
+			mo.append(m)
+	messages = mo
+
+
+func _add_message(text: String, color: Color, dur: float = 3.0) -> void:
+	messages.append({"text": text, "color": color, "t": 0.0, "dur": dur})
+	while messages.size() > 3:
+		messages.remove_at(0)
+
+
+func _add_fx(d: Dictionary) -> void:
+	fx.append(d)
+
+
+func _add_ftext(pos: Vector2, text: String, color: Color, dur: float = 0.8, scale: int = 1) -> void:
+	ftexts.append({"pos": pos, "text": text, "color": color, "t": 0.0, "dur": dur, "scale": scale})
+	while ftexts.size() > 70:
+		ftexts.remove_at(0)
+
+
+# ===========================================================================
+# combat: attacks, damage, kills, xp, skills
+# ===========================================================================
+func _hero_try_attack(h) -> void:
+	var reach: float = float(Data.HEROES[h.kind].reach)
+	var tgt = _pick_attack_target(h, reach)
+	if tgt == null:
+		return
+	h.atk_cd = float(Data.HEROES[h.kind].rate)
+	h.attack_anim_t = 0.18
+	var dv: Vector2 = tgt.pos - h.pos
+	if dv.length() > 0.5:
+		h.facing = dv.normalized()
+		if dv.x > 0.1:
+			h.face_sign = 1
+		elif dv.x < -0.1:
+			h.face_sign = -1
+	var dmg: float = Data.hero_atk(h.kind, int(h.level))
+	var proj_kind: String = Data.HEROES[h.kind].proj
+	if proj_kind == "":
+		# melee swipe
+		_deal_damage(h, tgt, dmg, "basic", true)
+		_add_fx({"type": "slash", "pos": h.pos + Vector2(0.0, -7.0), "dir": h.facing, "color": Color(1.0, 0.85, 0.55), "t": 0.0, "dur": 0.18, "range": reach + 8.0, "arc": 100.0})
+		_add_fx({"type": "hit", "pos": tgt.pos + Vector2(0.0, -8.0), "color": Color(1.0, 0.92, 0.7), "t": 0.0, "dur": 0.12, "size": 0.9})
+	else:
+		var muzzle: Vector2 = h.pos + Vector2(0.0, -8.0) + h.facing * 6.0
+		projectiles.append({
+			"id": _next_id(), "team": h.team, "src": h, "target": tgt, "pos": muzzle, "dir": h.facing,
+			"speed": 360.0 if proj_kind == "arrow" else 300.0, "dmg": dmg, "kind": proj_kind, "homing": true, "life": 2.5,
+			"radius": 3.5, "color": Data.TEAM_COLOR[h.team], "core": Color(1.0, 0.97, 0.82) if proj_kind == "arrow" else Color(0.75, 0.95, 1.0),
+			"dead": false, "is_basic": true, "struct_mult": 1.0,
+		})
+
+
+func _pick_attack_target(h, reach: float):
+	if h.get("attack_pref", 0) == 2:
+		# siege mode: structures in reach take priority over everything else
+		var sb = null
+		var sbd := 1e9
+		for s in structures:
+			if s.team == h.team or not s.alive or not s.vulnerable:
+				continue
+			var ds: float = s.pos.distance_to(h.pos) - float(s.radius)
+			if ds <= reach + 2.0 and ds < sbd:
+				sb = s
+				sbd = ds
+		if sb != null:
+			return sb
+	var best = null
+	var best_score := 1e9
+	var prefer_hero: bool = h.target_mode == 1
+	var lists: Array = [minions, heroes] if not prefer_hero else [heroes, minions]
+	for li in range(lists.size()):
+		var lst: Array = lists[li]
+		var prio: float = float(li) * 40.0
+		if prefer_hero and li == 0:
+			prio = -80.0
+		elif prefer_hero:
+			prio = 0.0
+		for e in lst:
+			if e.team == h.team or not e.alive:
+				continue
+			var d: float = e.pos.distance_to(h.pos) - float(e.radius)
+			if d <= reach + 2.0:
+				var score: float = d + prio
+				if score < best_score:
+					best = e
+					best_score = score
+		if best != null and not prefer_hero:
+			# normal targeting prefers minions unless nothing is closer; allow heroes within reach too
+			pass
+	if best == null or (not prefer_hero and best.cls != "hero"):
+		# with no minion nearby, hit a structure / hero in reach
+		for s in structures:
+			if s.team == h.team or not s.alive or not s.vulnerable:
+				continue
+			var d: float = s.pos.distance_to(h.pos) - float(s.radius)
+			if d <= reach + 2.0 and d + 30.0 < best_score:
+				best = s
+				best_score = d + 30.0
+		if best == null:
+			for e in heroes:
+				if e.team == h.team or not e.alive:
+					continue
+				var d: float = e.pos.distance_to(h.pos) - float(e.radius)
+				if d <= reach + 2.0 and d < best_score:
+					best = e
+					best_score = d
+	# don't chase invulnerable structures when enemy minions/heroes exist
+	if best != null and best.get("is_struct", false) and not best.vulnerable:
+		return null
+	return best
+
+
+func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void:
+	if tgt == null or not tgt.alive or amount <= 0.0:
+		return
+	if tgt.get("is_struct", false):
+		if not tgt.vulnerable:
+			if time - float(tgt.immune_text_t) > 1.3:
+				tgt.immune_text_t = time
+				_add_ftext(tgt.pos + Vector2(0.0, -34.0), "IMMUNE", Data.UI_DIM, 0.8, 1)
+			return
+		tgt.hp -= amount
+		if src != null and src.get("cls", "") == "hero":
+			tgt.aggro_target = src
+			tgt.aggro_t = 3.0
+		if tgt.hp <= 0.5:
+			tgt.hp = 0.0
+			_kill_entity(tgt, src)
+		return
+	if tgt.cls == "hero":
+		if tgt.shield > 0.0:
+			var absorb: float = minf(float(tgt.shield), amount)
+			tgt.shield -= absorb
+			amount -= absorb
+		tgt.last_combat_t = time
+		tgt.last_attacker = src
+		tgt.hit_flash_t = 0.14
+		if amount <= 0.0:
+			return
+		tgt.hp -= amount
+		var dcol: Color = Data.GOLD if (src != null and src.get("is_player", false) and kind != "tower") else Data.WHITE
+		_add_ftext(tgt.pos + Vector2(0.0, -30.0) + Vector2(randf_range(-6.0, 6.0), 0.0), "-%d" % int(round(amount)), dcol, 0.65, 1)
+		# hero attacking an enemy hero near an enemy tower pulls tower aggro
+		if src != null and src.cls == "hero":
+			for s in structures:
+				if s.alive and s.team == tgt.team and s.pos.distance_to(src.pos) <= float(s.range) + float(src.radius):
+					s.aggro_target = src
+					s.aggro_t = 3.0
+		if tgt.hp <= 0.0:
+			tgt.hp = 0.0
+			_kill_entity(tgt, src)
+		return
+	# minions
+	tgt.hp -= amount
+	tgt.hit_flash_t = 0.1
+	if tgt.hp <= 0.0:
+		tgt.hp = 0.0
+		_kill_entity(tgt, src)
+
+
+func _kill_entity(victim, killer) -> void:
+	if not victim.alive:
+		return
+	victim.alive = false
+	if victim.has("hp"):
+		victim.hp = maxf(0.0, float(victim.hp))
+	if victim.cls == "hero":
+		victim.deaths += 1
+		victim.respawn_t = Data.respawn_time(int(victim.level))
+		victim.shield = 0.0
+		victim.target = null
+		victim.move = Vector2.ZERO
+		team_kills[1 - victim.team] += 1
+		var credit = killer
+		if credit == null or credit.cls != "hero" or credit.team == victim.team:
+			credit = victim.last_attacker if (victim.last_attacker != null and victim.last_attacker.get("cls", "") == "hero" and victim.last_attacker.team != victim.team) else null
+		if credit != null:
+			credit.kills += 1
+			var bounty: int = 110 + 25 * int(victim.level)
+			credit.gold += bounty
+			_add_ftext(credit.pos + Vector2(0.0, -34.0), "+%d" % bounty, Data.GOLD, 1.0, 1)
+			_add_xp(credit, 70.0 + 32.0 * float(victim.level))
+			for a in heroes:
+				if a != credit and a.team == credit.team and a.alive and a.pos.distance_to(victim.pos) <= 260.0:
+					a.assists += 1
+					_add_xp(a, 35.0 + 16.0 * float(victim.level))
+		var kname: String = credit.name if credit != null else Data.TEAM_NAMES[1 - victim.team]
+		_add_message("%s SLAIN %s!" % [kname, victim.name], Data.TEAM_LIGHT[1 - victim.team], 2.6)
+		_add_fx({"type": "burst", "pos": victim.pos + Vector2(0.0, -8.0), "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.5, "n": 14, "spd": 80.0, "seed": float(victim.id), "size": 2.0})
+		_add_fx({"type": "ring", "pos": victim.pos, "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.4, "r0": 4.0, "r1": 34.0, "w": 2.0})
+		if victim.is_player:
+			_add_message("YOU WERE SLAIN", Data.DANGER, 2.2)
+			shake = maxf(shake, 3.0)
+		if credit != null and credit.is_player:
+			shake = maxf(shake, 2.0)
+	elif victim.cls == "minion":
+		var gold: int = int(victim.gold)
+		var xp: int = int(victim.xp)
+		if killer != null and killer.get("cls", "") == "hero" and killer.team != victim.team:
+			killer.gold += gold
+			_add_xp(killer, float(xp))
+			if killer.is_player:
+				_add_ftext(victim.pos + Vector2(0.0, -20.0), "+%d" % gold, Data.GOLD, 0.7, 1)
+			for a in heroes:
+				if a != killer and a.team == killer.team and a.alive and a.pos.distance_to(victim.pos) <= 230.0:
+					_add_xp(a, float(xp) * 0.6)
+		else:
+			for a in heroes:
+				if a.team != victim.team and a.alive and a.pos.distance_to(victim.pos) <= 230.0:
+					_add_xp(a, float(xp) * 0.6)
+		_add_fx({"type": "burst", "pos": victim.pos + Vector2(0.0, -5.0), "color": Data.TEAM_COLOR[victim.team].lightened(0.3), "t": 0.0, "dur": 0.3, "n": 7, "spd": 46.0, "seed": float(victim.id), "size": 1.5})
+	elif victim.get("is_struct", false):
+		_structure_died(victim, killer)
+
+
+func _structure_died(s, killer) -> void:
+	_update_vulnerability()
+	var col: Color = Data.TEAM_COLOR[s.team]
+	var big: float = 5.0 if s.cls == "core" else 4.0
+	shake = maxf(shake, big)
+	_add_fx({"type": "burst", "pos": s.pos + Vector2(0.0, -18.0), "color": col.lightened(0.25), "t": 0.0, "dur": 0.8, "n": 34, "spd": 110.0, "seed": float(s.id), "size": 2.5})
+	_add_fx({"type": "burst", "pos": s.pos + Vector2(0.0, -18.0), "color": Data.GOLD, "t": 0.0, "dur": 0.6, "n": 16, "spd": 70.0, "seed": float(s.id) + 3.0, "size": 2.0})
+	_add_fx({"type": "ring", "pos": s.pos, "color": col.lightened(0.3), "t": 0.0, "dur": 0.6, "r0": 10.0, "r1": 74.0, "w": 3.0})
+	_add_fx({"type": "ring", "pos": s.pos, "color": Color(1.0, 0.95, 0.8), "t": 0.0, "dur": 0.4, "r0": 4.0, "r1": 46.0, "w": 2.0})
+	if killer != null and killer.get("cls", "") == "hero" and killer.team != s.team:
+		killer.gold += 150
+		if killer.is_player:
+			_add_ftext(s.pos + Vector2(0.0, -38.0), "+150", Data.GOLD, 1.1, 1)
+		for a in heroes:
+			if a.team == killer.team and a.alive:
+				_add_xp(a, 90.0)
+	if s.cls == "tower":
+		_add_message("%s TOWER DESTROYED" % Data.TEAM_NAMES[s.team], Data.TEAM_LIGHT[1 - s.team], 2.8)
+	else:
+		winner = 1 - s.team
+		match_over_t = 0.0
+		_add_message("VICTORY - RED CORE DESTROYED" if winner == Data.BLUE else "DEFEAT - BLUE CORE DESTROYED", Data.GOLD if winner == Data.BLUE else Data.DANGER, 4.0)
+
+
+func _add_xp(h, amount: float) -> void:
+	if h == null or h.cls != "hero":
+		return
+	h.xp += amount
+	while int(h.level) < Data.MAX_LEVEL and float(h.xp) >= Data.xp_needed(int(h.level)):
+		h.xp -= Data.xp_needed(int(h.level))
+		h.level += 1
+		var new_max: float = Data.hero_max_hp(h.kind, int(h.level))
+		if h.alive:
+			h.hp = minf(new_max, float(h.hp) + (new_max - float(h.max_hp)))
+		h.max_hp = new_max
+		_add_fx({"type": "ring", "pos": h.pos, "color": Data.GOLD, "t": 0.0, "dur": 0.55, "r0": 6.0, "r1": 32.0, "w": 2.0})
+		_add_ftext(h.pos + Vector2(0.0, -36.0), "LEVEL UP", Data.GOLD, 1.2, 1)
+	if int(h.level) >= Data.MAX_LEVEL:
+		h.xp = minf(float(h.xp), Data.xp_needed(Data.MAX_LEVEL) - 1.0)
+
+
+func _skill_dmg(h, sk: Dictionary) -> float:
+	return float(sk.get("dmg", 0.0)) + float(sk.get("dmg_lvl", 0.0)) * float(int(h.level) - 1)
+
+
+func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
+	if h == null or not h.alive:
+		return false
+	if int(h.cd[k]) > 0.0:
+		return false
+	var sk: Dictionary = Data.HEROES[h.kind].skills[k]
+	if dir.length() < 0.1:
+		dir = Vector2(1.0, 0.0) if h.face_sign >= 0 else Vector2(-1.0, 0.0)
+	dir = dir.normalized()
+	h.facing = dir
+	if dir.x > 0.1:
+		h.face_sign = 1
+	elif dir.x < -0.1:
+		h.face_sign = -1
+	h.cd[k] = float(sk.cd)
+	h.cast_anim_t = 0.28
+	var stype: String = sk.type
+	var col: Color = sk.color
+	var dmg: float = _skill_dmg(h, sk)
+	if stype == "line":
+		var muzzle: Vector2 = h.pos + Vector2(0.0, -8.0) + dir * 7.0
+		projectiles.append({
+			"id": _next_id(), "team": h.team, "src": h, "target": null, "pos": muzzle, "dir": dir,
+			"speed": float(sk.speed), "dmg": dmg, "kind": "skill_line", "homing": false, "life": 2.0,
+			"range": float(sk.range), "range_left": float(sk.range), "radius": float(sk.width) * 0.5, "pierce": bool(sk.pierce),
+			"hit": {}, "color": col, "core": sk.get("core", Color(1, 1, 1)), "dead": false, "is_basic": false,
+			"trail": [], "struct_mult": 1.0,
+		})
+		_add_fx({"type": "flash", "pos": muzzle, "color": sk.get("core", Color(1, 1, 1)), "t": 0.0, "dur": 0.14, "r": 11.0})
+		_add_fx({"type": "cast", "pos": h.pos + Vector2(0.0, -6.0), "color": col, "t": 0.0, "dur": 0.22})
+	elif stype == "slash":
+		var reach: float = float(sk.range) + float(h.radius)
+		var arc: float = deg_to_rad(float(sk.arc))
+		for lst in [heroes, minions]:
+			for e in lst:
+				if e.team == h.team or not e.alive:
+					continue
+				var dv: Vector2 = e.pos - h.pos
+				var d: float = dv.length()
+				if d - float(e.radius) <= reach:
+					var ang: float = absf(dir.angle_to(dv.normalized())) if d > 0.5 else 0.0
+					if ang <= arc * 0.5:
+						_deal_damage(h, e, dmg, "skill", false)
+						_add_fx({"type": "hit", "pos": e.pos + Vector2(0.0, -8.0), "color": col, "t": 0.0, "dur": 0.16, "size": 1.2})
+		_add_fx({"type": "slash", "pos": h.pos + Vector2(0.0, -6.0), "dir": dir, "color": col, "t": 0.0, "dur": 0.28, "range": reach, "arc": float(sk.arc)})
+		_add_fx({"type": "flash", "pos": h.pos + dir * 18.0 + Vector2(0.0, -6.0), "color": Color(1.0, 0.95, 0.75), "t": 0.0, "dur": 0.18, "r": 16.0})
+		shake = maxf(shake, 1.0)
+	elif stype == "dash":
+		var max_len: float = float(sk.range)
+		var end_p: Vector2 = h.pos
+		var step_len: float = 4.0
+		var dist: float = 0.0
+		while dist + step_len <= max_len:
+			var probe: Vector2 = h.pos + dir * (dist + step_len)
+			if not _is_walkable(probe, float(h.radius)):
+				break
+			dist += step_len
+			end_p = probe
+		var from_p: Vector2 = h.pos
+		var width: float = float(sk.width) * 0.5
+		# damage every enemy along the dash corridor
+		var seg: Vector2 = end_p - from_p
+		var seg_len: float = seg.length()
+		for lst in [heroes, minions]:
+			for e in lst:
+				if e.team == h.team or not e.alive:
+					continue
+				var t: float = 0.0
+				if seg_len > 0.5:
+					t = clampf((e.pos - from_p).dot(seg) / (seg_len * seg_len), 0.0, 1.0)
+				var closest: Vector2 = from_p + seg * t
+				if closest.distance_to(e.pos) <= width + float(e.radius) + 2.0:
+					_deal_damage(h, e, dmg, "skill", false)
+					_add_fx({"type": "hit", "pos": e.pos + Vector2(0.0, -8.0), "color": col, "t": 0.0, "dur": 0.16, "size": 1.1})
+		h.pos = end_p
+		var trail_col: Color = col
+		for i in range(5):
+			var f: float = float(i) / 4.0
+			_add_fx({"type": "ghost", "pos": from_p.lerp(end_p, f), "color": trail_col, "t": 0.0, "dur": 0.26 + (1.0 - f) * 0.1, "kind": h.kind, "face_sign": h.face_sign, "alpha": 0.55 * f + 0.1})
+		_add_fx({"type": "ring", "pos": end_p, "color": trail_col, "t": 0.0, "dur": 0.3, "r0": 4.0, "r1": 26.0, "w": 2.0})
+		if sk.has("shield"):
+			var sh: float = float(sk.shield) + float(sk.shield_lvl) * float(int(h.level) - 1)
+			h.shield = maxf(float(h.shield), sh)
+			h.shield_t = float(sk.shield_time)
+			_add_fx({"type": "ring", "pos": h.pos, "color": Data.SHIELD, "t": 0.0, "dur": 0.45, "r0": 8.0, "r1": 28.0, "w": 2.0})
+			_add_ftext(h.pos + Vector2(0.0, -32.0), "SHIELD", Data.SHIELD, 0.8, 1)
+		shake = maxf(shake, 1.2)
+	elif stype == "aoe" or stype == "self_aoe":
+		var zpos: Vector2 = h.pos
+		if stype == "aoe":
+			var off: Vector2 = tp - h.pos
+			var maxr: float = float(sk.range)
+			if off.length() > maxr:
+				off = off.normalized() * maxr
+			zpos = h.pos + off
+			if not _is_walkable(zpos, 4.0):
+				zpos = h.pos + dir * maxr * 0.6
+		zones.append({
+			"pos": zpos, "radius": float(sk.radius), "delay": float(sk.delay), "t": 0.0, "dmg": dmg,
+			"slow": float(sk.get("slow", 0.0)), "slow_time": float(sk.get("slow_time", 0.0)), "color": col,
+			"team": h.team, "src": h, "done": false,
+		})
+		_add_fx({"type": "cast", "pos": h.pos + Vector2(0.0, -6.0), "color": col, "t": 0.0, "dur": 0.24})
+	elif stype == "heal":
+		var amount: float = float(sk.heal) + float(sk.heal_lvl) * float(int(h.level) - 1)
+		var rad: float = float(sk.radius)
+		for a in heroes:
+			if a.team != h.team or not a.alive:
+				continue
+			if a == h or a.pos.distance_to(h.pos) <= rad:
+				var heal_amt: float = amount if a == h else amount * 0.65
+				var before: float = a.hp
+				a.hp = minf(float(a.max_hp), float(a.hp) + heal_amt)
+				var gained: int = int(round(float(a.hp) - float(before)))
+				if gained > 0:
+					_add_ftext(a.pos + Vector2(0.0, -32.0), "+%d" % gained, Data.HEAL, 0.9, 1)
+		_add_fx({"type": "ring", "pos": h.pos, "color": col, "t": 0.0, "dur": 0.5, "r0": 10.0, "r1": rad, "w": 3.0})
+		_add_fx({"type": "burst", "pos": h.pos + Vector2(0.0, -6.0), "color": Data.HEAL, "t": 0.0, "dur": 0.6, "n": 14, "spd": 34.0, "seed": float(h.id) + 1.0, "size": 2.0, "up": true})
+	else:
+		return false
+	return true
+
+
+# ===========================================================================
+# bot AI
+# ===========================================================================
+func _own_front_structure(team: int):
+	var best = null
+	for s in structures:
+		if not s.alive or s.team != team:
+			continue
+		if best == null:
+			best = s
+		elif team == Data.BLUE and s.pos.x > best.pos.x:
+			best = s
+		elif team == Data.RED and s.pos.x < best.pos.x:
+			best = s
+	return best
+
+
+func _enemy_front_structure(team: int):
+	var best = null
+	for s in structures:
+		if not s.alive or s.team == team or not s.vulnerable:
+			continue
+		if best == null:
+			best = s
+		elif team == Data.BLUE and s.pos.x < best.pos.x:
+			best = s
+		elif team == Data.RED and s.pos.x > best.pos.x:
+			best = s
+	return best
+
+
+func _tower_threat(h, at_pos = null):
+	var p: Vector2 = h.pos if at_pos == null else at_pos
+	for s in structures:
+		if s.alive and s.team != h.team and s.pos.distance_to(p) <= float(s.range) + float(h.radius) + 1.0:
+			return s
+	return null
+
+
+func _allied_minion_in_range(s, team: int, extra: float = 0.0) -> bool:
+	for m in minions:
+		if m.alive and m.team == team and m.pos.distance_to(s.pos) <= float(s.range) + extra:
+			return true
+	return false
+
+
+func _nearest_enemy(pos: Vector2, team: int, max_range: float, heroes_only: bool = false):
+	var best = null
+	var best_d: float = max_range
+	for e in heroes:
+		if e.team == team or not e.alive:
+			continue
+		var d: float = e.pos.distance_to(pos)
+		if d < best_d:
+			best = e
+			best_d = d
+	if not heroes_only:
+		for m in minions:
+			if m.team == team or not m.alive:
+				continue
+			var d: float = m.pos.distance_to(pos)
+			if d < best_d:
+				best = m
+				best_d = d
+	return best
+
+
+func _bot_escape_dir(h, threat_pos: Vector2, flee_point = null) -> Vector2:
+	var away: Vector2 = h.pos - threat_pos
+	var base: Vector2 = h.fountain if flee_point == null else flee_point
+	var to_base: Vector2 = base - h.pos
+	var combined := Vector2.ZERO
+	if away.length() > 0.5:
+		combined += away.normalized() * 0.65
+	if to_base.length() > 0.5:
+		combined += to_base.normalized() * 0.85
+	if combined.length() < 0.1:
+		combined = Vector2.RIGHT if h.team == Data.BLUE else Vector2.LEFT
+	combined = combined.normalized()
+	for ang in [0.0, 30.0, -30.0, 60.0, -60.0, 95.0, -95.0, 140.0, -140.0]:
+		var cand: Vector2 = combined.rotated(deg_to_rad(float(ang)))
+		if _is_walkable(h.pos + cand * 14.0, float(h.radius)):
+			return cand
+	return combined
+
+
+func _bot_bypass(h, want_dir: Vector2) -> Vector2:
+	# If a structure sits on the straight line to the desired direction,
+	# steer toward the tangent point around it.
+	for s in structures:
+		if not s.alive:
+			continue
+		var min_d: float = STRUCT_BODY_R + float(h.radius) + 8.0
+		var rel: Vector2 = s.pos - h.pos
+		var proj: float = rel.dot(want_dir)
+		if proj <= 0.0 or proj > 120.0:
+			continue
+		var lateral: Vector2 = rel - want_dir * proj
+		if lateral.length() >= min_d + 2.0:
+			continue
+		var from_c: Vector2 = h.pos - s.pos
+		var n: Vector2 = from_c.normalized() if from_c.length() > 0.5 else -want_dir
+		var best := Vector2.ZERO
+		var best_score := -2.0
+		for ang in [1.2, -1.2]:
+			var bp: Vector2 = s.pos + n.rotated(float(ang)) * (min_d + 6.0)
+			var dirb: Vector2 = bp - h.pos
+			if dirb.length() < 1.0:
+				continue
+			dirb = dirb.normalized()
+			if not _is_walkable(h.pos + dirb * 14.0, float(h.radius)):
+				continue
+			var score: float = dirb.dot(want_dir)
+			if score > best_score:
+				best_score = score
+				best = dirb
+		if best != Vector2.ZERO:
+			return best
+	return want_dir
+
+
+func _bot_safe_step(h, want: Vector2) -> Vector2:
+	if want.length() < 0.05:
+		return Vector2.ZERO
+	var d: Vector2 = _bot_bypass(h, want.normalized())
+	# steer back onto the lane if drifting into the grass edge (only while moving forward)
+	var forward_sign: float = 1.0 if h.team == Data.BLUE else -1.0
+	if d.x * forward_sign > -0.1 and _dist_to_lane(h.pos) > 34.0 and _dist_to_lane(h.pos + d * 12.0) > 36.0:
+		var lx: float = clampf(h.pos.x, 244.0, 1676.0)
+		var lp := Vector2(lx, _lane_y_at(lx))
+		var back: Vector2 = lp - h.pos
+		if back.length() > 1.0:
+			var blended: Vector2 = (d * 0.65 + back.normalized() * 0.6).normalized()
+			if _is_walkable(h.pos + blended * 12.0, float(h.radius)):
+				d = blended
+	if _is_walkable(h.pos + d * 12.0, float(h.radius)):
+		return d
+	for ang in [30.0, -30.0, 60.0, -60.0, 95.0, -95.0, 140.0, -140.0]:
+		var cand: Vector2 = d.rotated(deg_to_rad(float(ang)))
+		if _is_walkable(h.pos + cand * 12.0, float(h.radius)):
+			return cand
+	return Vector2.ZERO
+
+
+func _all_enemy_heroes_dead(team: int) -> bool:
+	for h in heroes:
+		if h.team != team and h.alive:
+			return false
+	return true
+
+
+func _heroes_alive(team: int) -> int:
+	var n := 0
+	for h in heroes:
+		if h.team == team and h.alive:
+			n += 1
+	return n
+
+
+func _bot_can_siege(h, s) -> bool:
+	var hp_frac: float = float(h.hp) / float(h.max_hp)
+	if hp_frac < 0.36:
+		return false
+	if _allied_minion_in_range(s, h.team, 4.0):
+		return true
+	# ace window: all enemy heroes are down, dive the structure while it lasts
+	if _all_enemy_heroes_dead(h.team) and hp_frac > 0.5:
+		return true
+	# execute a nearly-fallen structure even if the wave just died
+	if float(s.hp) / float(s.max_hp) < 0.22 and hp_frac > 0.5:
+		return true
+	return false
+
+
+func _bot_siege_pos(h, e) -> Vector2:
+	var dirx: float = 1.0 if e.team == Data.RED else -1.0
+	var reach: float = float(Data.HEROES[h.kind].reach)
+	var tx: float = e.pos.x - dirx * (reach + 15.0)
+	return Vector2(tx, _lane_y_at(tx))
+
+
+func _bot_lane_target(h, can_siege_front: bool, front) -> Vector2:
+	# 1) when a siege is on and the structure is close, take position on it
+	if front != null and can_siege_front and h.pos.distance_to(front.pos) <= float(front.range) + 130.0:
+		return _bot_siege_pos(h, front)
+	# 2) farm nearby enemy minions
+	var mn = null
+	var mn_d := 235.0
+	for m in minions:
+		if m.team == h.team or not m.alive:
+			continue
+		var d: float = m.pos.distance_to(h.pos)
+		if d < mn_d:
+			mn = m
+			mn_d = d
+	if mn != null:
+		return mn.pos
+	# 3) advance to the next vulnerable enemy structure
+	var e = front
+	if e == null:
+		return Vector2(960.0, _lane_y_at(960.0))
+	if can_siege_front:
+		return _bot_siege_pos(h, e)
+	var dirx: float = 1.0 if e.team == Data.RED else -1.0
+	var tx: float = e.pos.x - dirx * (float(e.range) + 34.0)
+	# low hp without a wave: wait behind our own front structure
+	if float(h.hp) / float(h.max_hp) < 0.55:
+		var own = _own_front_structure(h.team)
+		if own != null:
+			tx = own.pos.x + dirx * 40.0
+	tx = clampf(tx, 60.0, Data.WORLD.x - 60.0)
+	return Vector2(tx, _lane_y_at(tx))
+
+
+func _bot_use_skills(h, foe) -> bool:
+	var kind: String = h.kind
+	var skills: Array = Data.HEROES[kind].skills
+	var d: float = foe.pos.distance_to(h.pos)
+	var dir: Vector2 = (foe.pos - h.pos) / maxf(d, 0.01)
+	var hp_frac: float = float(h.hp) / float(h.max_hp)
+	for k in range(3):
+		if int(h.cd[k]) > 0:
+			continue
+		var sk: Dictionary = skills[k]
+		var stype: String = sk.type
+		if stype == "line":
+			if d <= float(sk.range) * 0.88 + 8.0:
+				if _cast_skill(h, k, dir, h.pos + dir * float(sk.range)):
+					return true
+		elif stype == "slash":
+			if d <= float(sk.range) + float(foe.radius) + 2.0:
+				if _cast_skill(h, k, dir, h.pos + dir * float(sk.range)):
+					return true
+		elif stype == "dash":
+			if d > 24.0 and d <= float(sk.range) + float(foe.radius) + 16.0:
+				if _cast_skill(h, k, dir, h.pos + dir * float(sk.range)):
+					return true
+			elif d <= 24.0 and float(foe.hp) / float(foe.max_hp) < hp_frac:
+				# dash through the foe for damage
+				if _cast_skill(h, k, dir, h.pos + dir * float(sk.range)):
+					return true
+		elif stype == "aoe":
+			if d <= float(sk.range) + float(sk.radius) * 0.35:
+				var tp: Vector2 = foe.pos + foe.facing * minf(26.0, d * 0.3)
+				if _cast_skill(h, k, dir, tp):
+					return true
+		elif stype == "self_aoe":
+			if d <= float(sk.radius) * 0.82 + float(foe.radius):
+				if _cast_skill(h, k, dir, h.pos):
+					return true
+		elif stype == "heal":
+			if hp_frac < 0.66:
+				if _cast_skill(h, k, dir, h.pos):
+					return true
+	return false
+
+
+func _bot_control(h, dt: float) -> void:
+	if h.ai_skill_wait > 0.0:
+		h.ai_skill_wait = maxf(0.0, float(h.ai_skill_wait) - dt)
+	var hp_frac: float = float(h.hp) / float(h.max_hp)
+	var to_fount: Vector2 = h.fountain - h.pos
+	var fdist: float = to_fount.length()
+	var near_fount: bool = fdist <= Data.FOUNTAIN_RADIUS - 10.0
+	h.move = Vector2.ZERO
+	h.attack_pref = 0
+
+	if h.ai_state == "retreat":
+		if near_fount and hp_frac < 0.93:
+			h.target_mode = 0
+			return
+		if hp_frac >= 0.85 or near_fount:
+			h.ai_state = "lane"
+	else:
+		if hp_frac < float(h.retreat_at) and not near_fount:
+			h.ai_state = "retreat"
+			h.target_mode = 0
+
+	if h.ai_state == "retreat":
+		h.target_mode = 0
+		var chaser = _nearest_enemy(h.pos, h.team, 150.0, true)
+		var threat_p: Vector2 = chaser.pos if chaser != null else h.pos - to_fount.normalized() * 40.0
+		# panic buttons while fleeing
+		if h.ai_skill_wait <= 0.0:
+			if h.kind == "tide" and int(h.cd[2]) == 0 and hp_frac < 0.6 and chaser != null:
+				if _cast_skill(h, 2, to_fount.normalized(), h.pos):
+					h.ai_skill_wait = 0.4
+			if chaser != null and chaser.pos.distance_to(h.pos) < 95.0 and hp_frac < 0.24 and int(h.cd[1]) == 0:
+				if _cast_skill(h, 1, to_fount.normalized(), h.pos + to_fount.normalized() * 80.0):
+					h.ai_skill_wait = 0.4
+		var edir: Vector2 = _bot_escape_dir(h, threat_p)
+		h.move = _bot_safe_step(h, edir)
+		return
+
+	var front = _enemy_front_structure(h.team)
+	var can_siege: bool = front != null and _bot_can_siege(h, front)
+	var reach: float = float(Data.HEROES[h.kind].reach)
+	var front_d: float = front.pos.distance_to(h.pos) - float(front.radius) if front != null else 9999.0
+	var front_in_reach: bool = front != null and front_d <= reach + 2.0
+	var front_low: bool = front != null and float(front.hp) / float(front.max_hp) < 0.28
+
+	# tower safety: never linger under an enemy structure we cannot siege
+	var ts = _tower_threat(h)
+	if ts != null and not _bot_can_siege(h, ts):
+		h.target_mode = 0
+		var back: Vector2 = _bot_escape_dir(h, ts.pos)
+		h.move = _bot_safe_step(h, back)
+		return
+
+	# fight decision
+	var foe = _nearest_enemy(h.pos, h.team, 230.0, true)
+	if foe != null:
+		var d: float = foe.pos.distance_to(h.pos)
+		var foe_frac: float = float(foe.hp) / float(foe.max_hp)
+		var foe_under_tower = false
+		for s in structures:
+			if s.alive and s.team == foe.team and s.pos.distance_to(h.pos) <= float(s.range) + 4.0 and not _bot_can_siege(h, s):
+				foe_under_tower = true
+		var ally_near := 0
+		for a in heroes:
+			if a != h and a.team == h.team and a.alive and a.pos.distance_to(h.pos) <= 130.0:
+				ally_near += 1
+		var nearby_foe_minion = _nearest_enemy(h.pos, h.team, 120.0, false)
+		var has_minion_help: bool = nearby_foe_minion != null and nearby_foe_minion.cls == "minion"
+		var numbers_up: bool = _heroes_alive(h.team) > _heroes_alive(1 - h.team)
+		var engage_d: float = float(h.engage)
+		var want_fight: bool = (d <= engage_d + float(foe.radius) + 14.0) and not foe_under_tower
+		if want_fight and hp_frac < foe_frac - 0.22 and ally_near == 0 and not has_minion_help and foe_frac > 0.55:
+			want_fight = false
+		# with an extra hero on our side, commit a little further
+		if want_fight and numbers_up and d <= engage_d + float(foe.radius) + 34.0:
+			want_fight = true
+		# finish a nearly-fallen structure instead of chasing a distant foe
+		if want_fight and can_siege and front_in_reach and front_low and hp_frac > 0.4 and d > reach * 0.75:
+			want_fight = false
+		if want_fight:
+			h.target_mode = 1
+			h.attack_pref = 1
+			if h.ai_skill_wait <= 0.0:
+				if _bot_use_skills(h, foe):
+					h.ai_skill_wait = 0.36
+			var dirf: Vector2 = (foe.pos - h.pos) / maxf(d, 0.01)
+			if h.kind == "ember":
+				if d > reach * 0.72:
+					h.move = _bot_safe_step(h, dirf)
+			else:
+				# ranged: keep a comfortable distance and kite
+				if d < 34.0:
+					h.move = _bot_safe_step(h, -dirf)
+				elif d > engage_d * 0.92:
+					h.move = _bot_safe_step(h, dirf)
+				else:
+					# drift toward lane centre for a cleaner shot
+					var side: Vector2 = Vector2(-dirf.y, dirf.x)
+					if _dist_to_lane(h.pos + side * 20.0) > _dist_to_lane(h.pos - side * 20.0):
+						side = -side
+					h.move = _bot_safe_step(h, side * 0.5)
+			return
+
+	h.target_mode = 0
+	if can_siege:
+		h.attack_pref = 2
+	# out-of-combat heal when available
+	if h.ai_skill_wait <= 0.0 and h.kind == "tide" and int(h.cd[2]) == 0 and hp_frac < 0.7 and (foe == null or foe.pos.distance_to(h.pos) > 150.0):
+		if _cast_skill(h, 2, Vector2.RIGHT, h.pos):
+			h.ai_skill_wait = 0.5
+	var tgt: Vector2 = _bot_lane_target(h, can_siege, front)
+	var dv: Vector2 = tgt - h.pos
+	if dv.length() > 3.0:
+		var mag: float = clampf(dv.length() / 34.0, 0.4, 1.0)
+		h.move = _bot_safe_step(h, dv.normalized() * mag)
+
+
+# ===========================================================================
+# drawing
+# ===========================================================================
+func _draw() -> void:
+	Render.draw_world(self, self)

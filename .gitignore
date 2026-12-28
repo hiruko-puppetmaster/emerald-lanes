@@ -1,0 +1,14 @@
+# Godot 4
+.godot/
+*.translation
+
+# Build output
+build/
+*.apk
+*.aab
+*.pck
+
+# Local tools
+__pycache__/
+*.pyc
+tools/preview/
