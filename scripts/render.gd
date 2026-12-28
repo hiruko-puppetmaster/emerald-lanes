@@ -21,7 +21,11 @@ static func _shadow(ci: CanvasItem, pos: Vector2, rx: float, ry: float, alpha: f
 
 static func _flip_rect(pos: Vector2, w: float, h: float, sign: int) -> Rect2:
 	if sign < 0:
-		return Rect2(pos.x + w, pos.y, -w, h)
+		# Godot 4.8 draws a negative-width texture rect starting at rect.position
+		# and extending right by |w| while mirroring the UVs. Anchoring the
+		# flipped rect at pos.x + w would shift the sprite a full width to the
+		# right of its hitbox/shadow, so the negative rect starts at pos.x.
+		return Rect2(pos.x, pos.y, -w, h)
 	return Rect2(pos.x, pos.y, w, h)
 
 
@@ -217,7 +221,7 @@ static func _draw_entities(ci: CanvasItem, g) -> void:
 		if item[1] == 0:
 			_draw_structure(ci, e)
 		elif item[1] == 1:
-			_draw_hero(ci, e)
+			_draw_hero(ci, e, g)
 		else:
 			_draw_minion(ci, e)
 
@@ -230,10 +234,15 @@ static func _draw_structure(ci: CanvasItem, s: Dictionary) -> void:
 	ci.draw_texture_rect_region(tex, Rect2(round(s.pos.x - 24.0), round(s.pos.y - 44.0), 48.0, 48.0), src)
 
 
-static func _draw_hero(ci: CanvasItem, h) -> void:
+static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	var hd: Dictionary = Data.HEROES[h.kind]
 	var row: int = int(hd.row)
 	_shadow(ci, h.pos, 8.5, 3.6, 0.36)
+	if h.is_player:
+		# soft gold foot ring so the player is easy to find in a mirrored scrum
+		var pc: Color = Data.GOLD
+		pc.a = 0.62 + 0.22 * sin(float(g.time) * 5.0)
+		_draw_ring_px(ci, h.pos, 9.5, 1.5, pc, 14)
 	var frame := 0
 	if h.attack_anim_t > 0.0 or h.cast_anim_t > 0.0:
 		frame = 1

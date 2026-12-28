@@ -1121,6 +1121,26 @@ func _add_ftext(pos: Vector2, text: String, color: Color, dur: float = 0.8, scal
 		ftexts.remove_at(0)
 
 
+## Damage numbers on a hero accumulate while the popup is fresh, so several
+## hits landing together read as one number instead of stacking into "-904".
+func _add_damage_ftext(tgt, amount: float, color: Color) -> void:
+	for i in range(ftexts.size() - 1, -1, -1):
+		var ft: Dictionary = ftexts[i]
+		if bool(ft.get("dmg", false)) and int(ft.get("tid", -1)) == int(tgt.id) and float(ft.t) <= 0.25:
+			ft.dmg_sum = float(ft.get("dmg_sum", 0.0)) + amount
+			ft.text = "-%d" % maxi(1, int(round(float(ft.dmg_sum))))
+			ft.t = 0.0
+			ft.color = color
+			return
+	ftexts.append({
+		"pos": tgt.pos + Vector2(0.0, -30.0) + Vector2(randf_range(-4.0, 4.0), 0.0),
+		"text": "-%d" % maxi(1, int(round(amount))), "color": color, "t": 0.0, "dur": 0.65, "scale": 1,
+		"tid": int(tgt.id), "dmg": true, "dmg_sum": amount,
+	})
+	while ftexts.size() > 70:
+		ftexts.remove_at(0)
+
+
 # ===========================================================================
 # combat: attacks, damage, kills, xp, skills
 # ===========================================================================
@@ -1244,7 +1264,7 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 			return
 		tgt.hp -= amount
 		var dcol: Color = Data.GOLD if (src != null and src.get("is_player", false) and kind != "tower") else Data.WHITE
-		_add_ftext(tgt.pos + Vector2(0.0, -30.0) + Vector2(randf_range(-6.0, 6.0), 0.0), "-%d" % int(round(amount)), dcol, 0.65, 1)
+		_add_damage_ftext(tgt, amount, dcol)
 		# hero attacking an enemy hero near an enemy tower pulls tower aggro
 		if src != null and src.cls == "hero":
 			for s in structures:
@@ -1289,12 +1309,20 @@ func _kill_entity(victim, killer) -> void:
 				if a != credit and a.team == credit.team and a.alive and a.pos.distance_to(victim.pos) <= 260.0:
 					a.assists += 1
 					_add_xp(a, 35.0 + 16.0 * float(victim.level))
-		var kname: String = credit.name if credit != null else Data.TEAM_NAMES[1 - victim.team]
-		_add_message("%s SLAIN %s!" % [kname, victim.name], Data.TEAM_LIGHT[1 - victim.team], 2.6)
+		# Both teams field the same three heroes, so name the team (or say YOU)
+		# to keep mirrored kills such as "BRAMBLE SLAIN BRAMBLE!" unambiguous.
+		var kteam: int = 1 - victim.team
+		if victim.is_player:
+			var by_txt: String = " BY %s %s" % [Data.TEAM_NAMES[credit.team], credit.name] if credit != null else ""
+			_add_message("YOU WERE SLAIN%s!" % by_txt, Data.DANGER, 2.4)
+		elif credit != null and credit.is_player:
+			_add_message("YOU SLAIN %s %s!" % [Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
+		else:
+			var kname: String = "%s %s" % [Data.TEAM_NAMES[kteam], credit.name] if credit != null else "%s TEAM" % Data.TEAM_NAMES[kteam]
+			_add_message("%s SLAIN %s %s!" % [kname, Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
 		_add_fx({"type": "burst", "pos": victim.pos + Vector2(0.0, -8.0), "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.5, "n": 14, "spd": 80.0, "seed": float(victim.id), "size": 2.0})
 		_add_fx({"type": "ring", "pos": victim.pos, "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.4, "r0": 4.0, "r1": 34.0, "w": 2.0})
 		if victim.is_player:
-			_add_message("YOU WERE SLAIN", Data.DANGER, 2.2)
 			shake = maxf(shake, 3.0)
 		if credit != null and credit.is_player:
 			shake = maxf(shake, 2.0)
@@ -1354,7 +1382,7 @@ func _add_xp(h, amount: float) -> void:
 			h.hp = minf(new_max, float(h.hp) + (new_max - float(h.max_hp)))
 		h.max_hp = new_max
 		_add_fx({"type": "ring", "pos": h.pos, "color": Data.GOLD, "t": 0.0, "dur": 0.55, "r0": 6.0, "r1": 32.0, "w": 2.0})
-		_add_ftext(h.pos + Vector2(0.0, -36.0), "LEVEL UP", Data.GOLD, 1.2, 1)
+		_add_ftext(h.pos + Vector2(0.0, -50.0), "LEVEL UP", Data.GOLD, 1.2, 1)
 	if int(h.level) >= Data.MAX_LEVEL:
 		h.xp = minf(float(h.xp), Data.xp_needed(Data.MAX_LEVEL) - 1.0)
 
