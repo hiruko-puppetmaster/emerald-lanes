@@ -799,12 +799,23 @@ def draw_camp_pad(img, cx, cy, color_key, rnd):
                 h = _h(x, y, 31)
                 if h > 0.45:
                     row[x] = mix(row[x], G_DEEP, 0.6)
-    # inner ring
-    for a in range(0, 360, 9):
+    # carved stone rune ring (sanctuary buff arena)
+    gem_c, hi_c, dark_c = CAMP_GEMS[color_key]
+    for a in range(0, 360, 6):
+        ang = a * math.pi / 180.0
+        ox = int(cx + math.cos(ang) * 35)
+        oy = int(cy + math.sin(ang) * 27)
+        if a % 30 == 0:
+            img.rect(ox - 2, oy - 2, 4, 4, STONE_D)
+            img.set(ox, oy, gem_c)
+        else:
+            img.set(ox, oy, STONE if (a // 6) % 2 == 0 else DIRT_RIM)
+    # inner rune circle
+    for a in range(0, 360, 8):
         ang = a * math.pi / 180.0
         x = int(cx + math.cos(ang) * 25)
         y = int(cy + math.sin(ang) * 18)
-        img.set(x, y, DIRT_D)
+        img.set(x, y, mix(gem_c, DIRT_D, 0.55) if a % 24 == 0 else DIRT_D)
     # coloured monster gem
     gem, hi, dark = CAMP_GEMS[color_key]
     for y in range(int(cy) - 14, int(cy) + 15):
@@ -857,6 +868,138 @@ def free_spot(x, y, lane_clear=92.0, river_extra=16.0, camp_clear=60.0, plaza_cl
     if d < lane_clear:
         return False
     return True
+
+
+
+def _draw_stone_wall_segment(img, x1, y1, x2, y2, thickness=15.0):
+    """Draw a 3/4 top-down mossy stone ruin wall capsule with shadow, bevelled
+    top cap, dark vertical face and ink outline (100% original pixel art)."""
+    dx = x2 - x1
+    dy = y2 - y1
+    ln = math.hypot(dx, dy)
+    if ln < 1.0:
+        return
+    inv = 1.0 / (dx * dx + dy * dy)
+    r = thickness * 0.5
+    wall_h = 6
+    p = img.p
+    xa = max(FRAME_IN, int(min(x1, x2) - r - 5))
+    xb = min(W - FRAME_IN - 1, int(max(x1, x2) + r + 5))
+    ya = max(FRAME_IN, int(min(y1, y2) - r - wall_h - 4))
+    yb = min(H - FRAME_IN - 1, int(max(y1, y2) + r + 10))
+    # Soft drop shadow south-east of the wall base
+    for y in range(ya, yb + 1):
+        row = p[y]
+        for x in range(xa, xb + 1):
+            lx = (x - 3.0) - x1
+            ly = (y - 5.0) - y1
+            t = max(0.0, min(1.0, (lx * dx + ly * dy) * inv))
+            d = math.hypot(lx - dx * t, ly - dy * t)
+            if d <= r + 1.5:
+                row[x] = mix(row[x], OUT, 0.28)
+    # Vertical dark stone face (extruded below the cap)
+    for y in range(ya, yb + 1):
+        row = p[y]
+        for x in range(xa, xb + 1):
+            d = 999.0
+            for step in range(wall_h + 1):
+                lx = x - x1
+                ly = (y + step) - y1
+                t = max(0.0, min(1.0, (lx * dx + ly * dy) * inv))
+                ds = math.hypot(lx - dx * t, ly - dy * t)
+                if ds < d:
+                    d = ds
+            if d <= r + 1.0:
+                if d > r - 0.8:
+                    row[x] = OUT
+                else:
+                    v = _h(x // 4, y // 4, 71)
+                    c = mix(STONE_D, OUT, 0.35) if v < 0.4 else STONE_D
+                    # Vertical brick seams
+                    if (x + y // 3) % 12 == 0:
+                        c = mix(c, OUT, 0.45)
+                    # Moss creep near bottom edge
+                    if _h(x // 3, y // 3, 73) > 0.72:
+                        c = mix(c, TREE_C1, 0.65)
+                    row[x] = c
+    # Raised bevelled stone cap (shifted up by wall_h)
+    for y in range(ya, yb + 1):
+        row = p[y]
+        for x in range(xa, xb + 1):
+            lx = x - x1
+            ly = (y + wall_h) - y1
+            t = max(0.0, min(1.0, (lx * dx + ly * dy) * inv))
+            d = math.hypot(lx - dx * t, ly - dy * t)
+            if d <= r + 1.0:
+                if d > r - 0.7:
+                    row[x] = OUT
+                elif d > r - 2.8:
+                    row[x] = STONE_HI if (y + wall_h) < (y1 + dy * t) else STONE_D
+                else:
+                    v = _h(x // 5, y // 5, 75)
+                    c = STONE
+                    if v < 0.25:
+                        c = mix(STONE, STONE_D, 0.35)
+                    elif v > 0.78:
+                        c = STONE_L
+                    # Flagstone seams on cap
+                    if (x % 14 == 0 or (y + wall_h) % 14 == 0) and _h(x // 2, y // 2, 77) > 0.35:
+                        c = mix(c, STONE_D, 0.55)
+                    # Moss patches on top
+                    if _h(x // 3, y // 3, 79) > 0.80:
+                        c = mix(c, G_DARK, 0.72)
+                    row[x] = c
+
+
+def draw_jungle_walls(img):
+    """Place 8 rotationally-symmetric sculpted stone wall clusters separating
+    the jungle lanes (layout rhythm inspired by classic 3-lane MOBA arenas)."""
+    blue_walls = [
+        # Upper-left jungle divider between top lane and blue buff
+        (430.0, 690.0, 495.0, 760.0),
+        (560.0, 995.0, 650.0, 1020.0),
+        # Mid-left jungle wall flanking blue side mid & camp
+        (780.0, 1140.0, 825.0, 1210.0),
+        # Lower-left jungle divider above bottom lane
+        (720.0, 1525.0, 795.0, 1560.0),
+        (1060.0, 1690.0, 1155.0, 1665.0),
+        # Outer flank ruin pillar wall near blue base jungle mouth
+        (470.0, 1515.0, 520.0, 1475.0),
+    ]
+    all_walls = []
+    for (x1, y1, x2, y2) in blue_walls:
+        all_walls.append((x1, y1, x2, y2))
+        all_walls.append((W - x1, H - y1, W - x2, H - y2))
+    for (x1, y1, x2, y2) in all_walls:
+        mx = (x1 + x2) * 0.5
+        my = (y1 + y2) * 0.5
+        if not free_spot(int(mx), int(my), lane_clear=76.0, river_extra=18.0, camp_clear=54.0, plaza_clear=1.18, trail_clear=0.0):
+            continue
+        _draw_stone_wall_segment(img, x1, y1, x2, y2, thickness=15.0)
+
+
+def draw_bush_clusters(img, rnd):
+    """Place 180-deg symmetric tall-grass ambush bush clusters around river
+    entrances, mid-lane flanks, boss pits and jungle buff arenas (36 total)."""
+    blue_bushes = [
+        # Mid lane river mouth & flanks
+        (865.0, 1185.0, 22, 13), (995.0, 1355.0, 24, 13),
+        (960.0, 1135.0, 20, 12), (765.0, 1315.0, 22, 13),
+        # Top lane river & jungle entrances
+        (400.0, 610.0, 22, 13), (400.0, 960.0, 24, 14),
+        (410.0, 1190.0, 22, 13), (620.0, 825.0, 20, 12),
+        # Bottom lane river & jungle entrances
+        (960.0, 1795.0, 24, 14), (1185.0, 1795.0, 22, 13),
+        (1410.0, 1795.0, 24, 14), (1320.0, 1595.0, 20, 12),
+        # Blue buff & camp ambush bushes
+        (615.0, 935.0, 20, 12), (565.0, 1330.0, 22, 13),
+        (735.0, 1195.0, 20, 12), (935.0, 1585.0, 20, 12),
+        # Boss pit flanking bushes (blue-facing upper pit & lower edge)
+        (610.0, 675.0, 22, 13), (885.0, 920.0, 20, 12),
+    ]
+    for (cx, cy, rx, ry) in blue_bushes:
+        draw_tall_grass(img, int(cx), int(cy), int(rx), int(ry), rnd)
+        draw_tall_grass(img, int(W - cx), int(H - cy), int(rx), int(ry), rnd)
 
 
 def draw_jungle_props(img, rnd):
@@ -956,9 +1099,12 @@ def draw_jungle_props(img, rnd):
 # lanes (sand) painted as capsules along the centre lines
 # ---------------------------------------------------------------------------
 def paint_lanes(img):
+    """Render all three lanes using a true minimum-distance field so segments
+    blend seamlessly with zero overlapping rounded-cap arcs."""
     p = img.p
-    mask = bytearray(W * H)
-    R2 = 68.0 * 68.0
+    INF = 9999.0
+    R_PAD = 68.0
+    R2 = R_PAD * R_PAD
     segs = []
     for lane in range(3):
         base = 0.0
@@ -973,7 +1119,10 @@ def paint_lanes(img):
                 continue
             segs.append((x1, y1, dx, dy, 1.0 / (dx * dx + dy * dy), ln, base))
             base += ln
-    # pass 1: interior
+
+    # Accumulate true min distance and matching `along` coordinate per pixel
+    dist_buf = [INF] * (W * H)
+    along_buf = [0.0] * (W * H)
     for (x1, y1, dx, dy, inv, ln, base) in segs:
         xa = max(0, int(min(x1, x1 + dx)) - 68)
         xb = min(W - 1, int(max(x1, x1 + dx)) + 69)
@@ -981,7 +1130,6 @@ def paint_lanes(img):
         yb = min(H - 1, int(max(y1, y1 + dy)) + 69)
         for y in range(ya, yb + 1):
             ly = y + 0.5 - y1
-            row = p[y]
             moff = y * W
             for x in range(xa, xb + 1):
                 lx = x + 0.5 - x1
@@ -995,61 +1143,53 @@ def paint_lanes(img):
                 d2 = qx * qx + qy * qy
                 if d2 > R2:
                     continue
-                d = math.sqrt(d2)
-                along = base + t * ln
-                hw = LANE_HALF + 1.8 * math.sin(along * 0.021) + 1.2 * math.sin(along * 0.053 + 1.0)
-                if d > hw:
-                    continue
+                idx = moff + x
+                if d2 < dist_buf[idx]:
+                    dist_buf[idx] = d2
+                    along_buf[idx] = base + t * ln
+
+    # Single-pass paint from the seamless distance field
+    for y in range(H):
+        row = p[y]
+        moff = y * W
+        for x in range(W):
+            d2 = dist_buf[moff + x]
+            if d2 >= R2:
+                continue
+            d = math.sqrt(d2)
+            along = along_buf[moff + x]
+            hw = LANE_HALF + 1.8 * math.sin(along * 0.021) + 1.2 * math.sin(along * 0.053 + 1.0)
+            if d <= hw:
                 if d > hw - 3.5:
-                    c = SAND_EDGE
+                    # Subtle stone curb blocks along outer edge of lane
+                    seg_mod = int(along) % 18
+                    if seg_mod == 0:
+                        c = mix(SAND_EDGE, OUT, 0.25)
+                    elif d > hw - 2.0:
+                        c = mix(SAND_EDGE, STONE_D, 0.35) if _h(int(along) // 18, y // 6, 41) > 0.38 else SAND_EDGE
+                    else:
+                        c = SAND_EDGE
                 else:
                     v = _h(x // 3, y // 3, 21)
-                    if d > hw - 7.0:
-                        c = SAND_MID if v < 0.6 else SAND
+                    if d > hw - 7.5:
+                        c = SAND_MID if v < 0.58 else SAND
                     else:
                         c = SAND
-                        if v < 0.12:
+                        # Faint worn stone pavers down the centre strip
+                        if abs(d) < 22.0 and ((int(along) % 24 == 0) or (int(d) % 14 == 0)) and _h(x // 4, y // 4, 24) > 0.55:
                             c = SAND_MID
-                        elif v > 0.9:
+                        elif v < 0.11:
+                            c = SAND_MID
+                        elif v > 0.90:
                             c = SAND_HI
-                        elif 12.0 < d < 15.0 and _h(x // 4, y // 4, 22) > 0.45:
+                        elif 13.0 < d < 16.0 and _h(x // 4, y // 4, 22) > 0.50:
                             c = SAND_MID
                 row[x] = c
-                mask[moff + x] = 1
-    # pass 2: grass lip around the outside of every capsule
-    for (x1, y1, dx, dy, inv, ln, base) in segs:
-        xa = max(0, int(min(x1, x1 + dx)) - 68)
-        xb = min(W - 1, int(max(x1, x1 + dx)) + 69)
-        ya = max(0, int(min(y1, y1 + dy)) - 68)
-        yb = min(H - 1, int(max(y1, y1 + dy)) + 69)
-        for y in range(ya, yb + 1):
-            ly = y + 0.5 - y1
-            row = p[y]
-            moff = y * W
-            for x in range(xa, xb + 1):
-                if mask[moff + x] != 0:
-                    continue
-                lx = x + 0.5 - x1
-                t = (lx * dx + ly * dy) * inv
-                if t < 0.0:
-                    t = 0.0
-                elif t > 1.0:
-                    t = 1.0
-                qx = lx - dx * t
-                qy = ly - dy * t
-                d2 = qx * qx + qy * qy
-                if d2 > R2:
-                    continue
-                d = math.sqrt(d2)
-                along = base + t * ln
-                hw = LANE_HALF + 1.8 * math.sin(along * 0.021) + 1.2 * math.sin(along * 0.053 + 1.0)
-                if d <= hw or d > hw + 2.2:
-                    continue
+            elif d <= hw + 2.4:
                 if _h(x, y, 31) > 0.42:
-                    row[x] = mix(row[x], SAND_EDGE, 0.65)
+                    row[x] = mix(row[x], SAND_EDGE, 0.62)
                 else:
-                    row[x] = mix(row[x], G_DEEP, 0.5)
-                mask[moff + x] = 2
+                    row[x] = mix(row[x], G_DEEP, 0.52)
     return segs
 
 
@@ -1375,6 +1515,7 @@ def build_bg():
     for i, (cx, cy) in enumerate(CAMP_SITES):
         draw_camp_pad(img, cx, cy, CAMP_COLORS[i], rnd)
     draw_jungle_props(img, random.Random(101))
+    draw_jungle_walls(img)
     paint_lanes(img)
     draw_lane_pebbles(img, random.Random(8))
     draw_plaza(img, PLAZA_CENTERS[0][0], PLAZA_CENTERS[0][1], 0)
@@ -1385,6 +1526,7 @@ def build_bg():
     draw_boss_dais(img)
     for (bs, hs, hk) in BRIDGES:
         draw_bridge(img, bs, hs, hk)
+    draw_bush_clusters(img, random.Random(303))
     draw_decor(img, random.Random(23))
     draw_forest(img)
     draw_frame(img)

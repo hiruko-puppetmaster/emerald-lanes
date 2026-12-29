@@ -184,6 +184,74 @@ static func on_bridge(p: Vector2, r: float = 0.0) -> bool:
 	return false
 
 
+# Sculpted stone jungle divider walls (12 symmetric segments matching tools/gen_bg.py)
+# Each entry is [a, b, half_thickness]. Heroes and minions collide with these while
+# walking; dash skills may leap over thin walls onto a walkable landing point.
+const JUNGLE_WALLS := [
+	[Vector2(430.0, 690.0), Vector2(495.0, 760.0), 8.0],
+	[Vector2(1778.0, 1518.0), Vector2(1713.0, 1448.0), 8.0],
+	[Vector2(560.0, 995.0), Vector2(650.0, 1020.0), 8.0],
+	[Vector2(1648.0, 1213.0), Vector2(1558.0, 1188.0), 8.0],
+	[Vector2(780.0, 1140.0), Vector2(825.0, 1210.0), 8.0],
+	[Vector2(1428.0, 1068.0), Vector2(1383.0, 998.0), 8.0],
+	[Vector2(720.0, 1525.0), Vector2(795.0, 1560.0), 8.0],
+	[Vector2(1488.0, 683.0), Vector2(1413.0, 648.0), 8.0],
+	[Vector2(1060.0, 1690.0), Vector2(1155.0, 1665.0), 8.0],
+	[Vector2(1148.0, 518.0), Vector2(1053.0, 543.0), 8.0],
+	[Vector2(470.0, 1515.0), Vector2(520.0, 1475.0), 8.0],
+	[Vector2(1738.0, 693.0), Vector2(1688.0, 733.0), 8.0],
+]
+
+# 36 symmetric tall-grass ambush bush ellipses (matching tools/gen_bg.py)
+# Each entry is [center, rx, ry]. Standing inside conceals a hero from enemies
+# outside the bush (unless revealed by attacking/casting or proximity < 52 px).
+const BUSHES := [
+	[Vector2(865.0, 1185.0), 22.0, 13.0], [Vector2(1343.0, 1023.0), 22.0, 13.0],
+	[Vector2(995.0, 1355.0), 24.0, 13.0], [Vector2(1213.0, 853.0), 24.0, 13.0],
+	[Vector2(960.0, 1135.0), 20.0, 12.0], [Vector2(1248.0, 1073.0), 20.0, 12.0],
+	[Vector2(765.0, 1315.0), 22.0, 13.0], [Vector2(1443.0, 893.0), 22.0, 13.0],
+	[Vector2(400.0, 610.0), 22.0, 13.0], [Vector2(1808.0, 1598.0), 22.0, 13.0],
+	[Vector2(400.0, 960.0), 24.0, 14.0], [Vector2(1808.0, 1248.0), 24.0, 14.0],
+	[Vector2(410.0, 1190.0), 22.0, 13.0], [Vector2(1798.0, 1018.0), 22.0, 13.0],
+	[Vector2(620.0, 825.0), 20.0, 12.0], [Vector2(1588.0, 1383.0), 20.0, 12.0],
+	[Vector2(960.0, 1795.0), 24.0, 14.0], [Vector2(1248.0, 413.0), 24.0, 14.0],
+	[Vector2(1185.0, 1795.0), 22.0, 13.0], [Vector2(1023.0, 413.0), 22.0, 13.0],
+	[Vector2(1410.0, 1795.0), 24.0, 14.0], [Vector2(798.0, 413.0), 24.0, 14.0],
+	[Vector2(1320.0, 1595.0), 20.0, 12.0], [Vector2(888.0, 613.0), 20.0, 12.0],
+	[Vector2(615.0, 935.0), 20.0, 12.0], [Vector2(1593.0, 1273.0), 20.0, 12.0],
+	[Vector2(565.0, 1330.0), 22.0, 13.0], [Vector2(1643.0, 878.0), 22.0, 13.0],
+	[Vector2(735.0, 1195.0), 20.0, 12.0], [Vector2(1473.0, 1013.0), 20.0, 12.0],
+	[Vector2(935.0, 1585.0), 20.0, 12.0], [Vector2(1273.0, 623.0), 20.0, 12.0],
+	[Vector2(610.0, 675.0), 22.0, 13.0], [Vector2(1598.0, 1533.0), 22.0, 13.0],
+	[Vector2(885.0, 920.0), 20.0, 12.0], [Vector2(1323.0, 1288.0), 20.0, 12.0],
+]
+
+
+static func in_jungle_wall(p: Vector2, r: float = 0.0) -> bool:
+	for w in JUNGLE_WALLS:
+		var a: Vector2 = w[0]
+		var b: Vector2 = w[1]
+		var ab: Vector2 = b - a
+		var len2: float = ab.length_squared()
+		var t: float = clampf((p - a).dot(ab) / len2, 0.0, 1.0) if len2 > 0.001 else 0.0
+		var closest: Vector2 = a + ab * t
+		var rad: float = float(w[2]) + r
+		if p.distance_squared_to(closest) < rad * rad:
+			return true
+	return false
+
+
+static func in_bush(p: Vector2) -> int:
+	for i in range(BUSHES.size()):
+		var b: Array = BUSHES[i]
+		var c: Vector2 = b[0]
+		var nx: float = (p.x - c.x) / float(b[1])
+		var ny: float = (p.y - c.y) / float(b[2])
+		if nx * nx + ny * ny <= 1.0:
+			return i
+	return -1
+
+
 static func _push_line(out: Array, a: Vector2, b: Vector2, step: float = 110.0) -> void:
 	var d: Vector2 = b - a
 	var n: int = maxi(1, int(ceil(d.length() / maxf(1.0, step))))
@@ -371,7 +439,7 @@ const ROLE_RANGES := {
 }
 
 # --- heroes ---
-const HERO_LIST := ["bramble", "ember", "tide"]
+const HERO_LIST := ["bramble", "ember", "tide", "valen"]
 const HEROES := {
 	"bramble": {
 		"name": "BRAMBLE", "title": "LEAF ARCHER", "role": "marksman", "row": 0, "color": Color(0.43, 0.88, 0.42),
@@ -407,6 +475,19 @@ const HEROES := {
 			{"name": "TIDE BOLT", "type": "line", "cd": 4.5, "range": 155.0, "width": 14.0, "speed": 300.0, "dmg_ranks": [62.0, 84.0, 106.0, 128.0, 150.0, 172.0], "pierce": false, "color": Color(0.33, 0.66, 0.94), "core": Color(0.8, 0.97, 1.0)},
 			{"name": "WAVE STEP", "type": "dash", "cd": 8.0, "range": 78.0, "width": 16.0, "dmg_ranks": [18.0, 25.0, 32.0, 39.0, 46.0, 53.0], "shield_ranks": [50.0, 72.0, 94.0, 116.0, 138.0, 160.0], "shield_time": 2.5, "color": Color(0.45, 0.85, 1.0)},
 			{"name": "EBB AND FLOW", "type": "heal", "cd": 14.0, "radius": 86.0, "heal_ranks": [55.0, 115.0, 180.0], "color": Color(0.45, 0.95, 0.8)},
+		],
+	},
+	"valen": {
+		"name": "VALEN", "title": "CRIMSON SPEAR", "role": "assassin", "row": 3, "color": Color(0.92, 0.24, 0.34),
+		"hp": 610.0, "hp_lvl": 78.0, "atk": 34.0, "atk_lvl": 5.5, "reach": 38.0, "reach_enh": 102.0, "rate": 0.58,
+		"speed": 98.0, "proj": "", "radius": 7.0,
+		"passive": "EYE OF THE ABYSS",
+		"bot": {"engage": 54.0, "retreat": 0.28, "skill_range": 96.0},
+		"level_order": SKILL_ORDER,
+		"skills": [
+			{"name": "DAUNTLESS SWEEP", "type": "slash", "cd": 5.0, "range": 66.0, "arc": 115.0, "dmg_ranks": [65.0, 86.0, 107.0, 128.0, 149.0, 170.0], "stun_marked": 0.9, "marks": true, "color": Color(0.28, 0.85, 0.98)},
+			{"name": "VENGEFUL DASH", "type": "dash", "cd": 7.5, "range": 102.0, "width": 18.0, "dmg_ranks": [55.0, 72.0, 89.0, 106.0, 123.0, 140.0], "reset_on_marked": true, "color": Color(0.32, 0.88, 1.0)},
+			{"name": "FINAL HARVEST", "type": "slash", "cd": 11.5, "range": 84.0, "arc": 220.0, "dmg_ranks": [110.0, 175.0, 245.0], "displace_side": 32.0, "marks": true, "color": Color(0.95, 0.24, 0.34)},
 		],
 	},
 }

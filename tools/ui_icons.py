@@ -934,16 +934,91 @@ def build_misc_sheet():
     return sheet
 
 
+
+# 10. Valen / DAUNTLESS SWEEP (slash): sweeping cyan/silver crescent blade
+def icon_dauntless_sweep():
+    bg = _disc_bg(hexc("#0e1c30"), hexc("#1b3556"), hexc("#3ac4e8"), hexc("#154b6e"))
+    m = Img(32, 32)
+    cyan_d = hexc("#186a94")
+    cyan = hexc("#36c8f0")
+    cyan_l = hexc("#a8f4ff")
+    steel = hexc("#dce6f4")
+    gold = hexc("#e8b848")
+    # Sweeping crescent arc
+    pts = curve_pts((13.0, 6.0), (26.0, 15.0), (14.0, 26.0), 14)
+    polyline(m, pts, [2.0, 3.0, 4.2, 5.2, 5.8, 6.0, 5.8, 5.2, 4.4, 3.4, 2.4, 1.6, 1.0, 0.8, 0.6],
+             [cyan_d] * 15)
+    pts2 = curve_pts((14.0, 7.0), (24.5, 15.0), (14.5, 25.0), 14)
+    polyline(m, pts2, [1.2, 2.0, 3.0, 3.8, 4.2, 4.2, 3.8, 3.2, 2.4, 1.8, 1.2, 0.9, 0.6, 0.5, 0.4],
+             [cyan] * 15)
+    pts3 = curve_pts((15.5, 8.5), (23.0, 15.0), (15.5, 23.5), 10)
+    polyline(m, pts3, [0.8, 1.4, 2.0, 2.2, 2.2, 2.0, 1.5, 1.0, 0.7, 0.5, 0.4],
+             [cyan_l] * 11)
+    # Spear tip cutting into the sweep
+    seg(m, (6.0, 11.0), (16.5, 17.5), 2.2, hexc("#5a3b28"))
+    poly(m, [(14.5, 15.0), (23.5, 20.5), (13.0, 19.5)], steel)
+    disc(m, 14.5, 16.5, 2.0, gold)
+    return _finish_icon(bg, m, glints=((22, 11, 2, WHITE), (18, 22, 1, cyan_l)))
+
+
+# 11. Valen / VENGEFUL DASH (dash_reset): diagonal cyan spear thrust with speed streaks
+def icon_vengeful_dash():
+    bg = _disc_bg(hexc("#0c1c2e"), hexc("#16395c"), hexc("#48e0ff"), hexc("#165078"))
+    m = Img(32, 32)
+    cyan = hexc("#36c8f0")
+    cyan_l = hexc("#b8f8ff")
+    steel = hexc("#d4e2f2")
+    gold = hexc("#e8b848")
+    # Speed streaks behind the thrust
+    seg(m, (5.5, 21.5), (18.0, 9.0), 1.6, cyan)
+    seg(m, (8.5, 26.0), (22.5, 12.0), 1.6, cyan)
+    seg(m, (7.0, 17.0), (14.0, 10.0), 1.0, cyan_l)
+    # Diagonal spear shaft & gleaming spearhead
+    seg(m, (6.5, 25.5), (17.5, 14.5), 2.6, hexc("#5a3b28"))
+    poly(m, [(15.0, 11.5), (26.0, 6.0), (20.5, 17.0)], steel)
+    seg(m, (17.0, 14.0), (25.0, 7.0), 1.2, WHITE)
+    disc(m, 16.5, 15.5, 2.2, gold)
+    disc(m, 17.2, 14.8, 1.1, cyan_l)
+    return _finish_icon(bg, m, glints=((23, 8, 2, WHITE), (12, 19, 1, cyan_l)))
+
+
+# 12. Valen / FINAL HARVEST (ultimate): wide crimson + cyan crescent harvest sweep
+def icon_final_harvest():
+    bg = _disc_bg(hexc("#240b14"), hexc("#4a1424"), hexc("#ff465a"), hexc("#6e1424"))
+    m = Img(32, 32)
+    crim_d = hexc("#8a1424")
+    crim = hexc("#f03448")
+    cyan = hexc("#3ad4f8")
+    cyan_l = hexc("#c8fbff")
+    # Outer crimson harvest crescent
+    pts = curve_pts((7.0, 11.0), (25.5, 10.0), (14.0, 26.0), 16)
+    polyline(m, pts, [1.5, 2.6, 3.8, 4.8, 5.6, 6.0, 6.0, 5.6, 5.0, 4.2, 3.4, 2.6, 1.8, 1.2, 0.8, 0.6, 0.5],
+             [crim_d] * 17)
+    pts2 = curve_pts((8.5, 11.5), (24.0, 11.0), (14.5, 24.5), 16)
+    polyline(m, pts2, [1.0, 2.0, 3.0, 3.8, 4.2, 4.4, 4.2, 3.8, 3.2, 2.6, 2.0, 1.4, 1.0, 0.7, 0.5, 0.4, 0.3],
+             [crim] * 17)
+    # Inner razor cyan arc
+    pts3 = curve_pts((10.5, 12.5), (22.0, 12.0), (15.0, 22.5), 12)
+    polyline(m, pts3, [0.8, 1.4, 2.0, 2.4, 2.4, 2.2, 1.8, 1.4, 1.0, 0.8, 0.6, 0.5, 0.4],
+             [cyan] * 13)
+    pts4 = curve_pts((12.0, 13.0), (20.8, 12.8), (15.8, 21.0), 8)
+    polyline(m, pts4, [0.6, 1.0, 1.3, 1.4, 1.2, 0.9, 0.6, 0.5, 0.4], [cyan_l] * 9)
+    # Dark crimson core slash streak
+    seg(m, (6.0, 19.0), (18.0, 14.0), 1.6, WHITE)
+    return _finish_icon(bg, m, glints=((22, 11, 2, WHITE), (15, 23, 2, crim)))
+
+
 SKILL_BUILDERS = [
     [icon_thorn_shot, icon_vine_dash, icon_bloom_burst],
     [icon_flame_slash, icon_blaze_dash, icon_cinder_ring],
     [icon_tide_bolt, icon_wave_step, icon_ebb_flow],
+    [icon_dauntless_sweep, icon_vengeful_dash, icon_final_harvest],
 ]
 
 
 def build_skills_sheet():
-    sheet = Img(96, 96)
-    for row in range(3):
+    sheet = Img(96, 32 * len(SKILL_BUILDERS))
+    for row in range(len(SKILL_BUILDERS)):
         for col in range(3):
             sheet.blit(SKILL_BUILDERS[row][col](), col * 32, row * 32)
     return sheet

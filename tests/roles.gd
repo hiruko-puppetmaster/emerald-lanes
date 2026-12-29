@@ -15,7 +15,7 @@ const EXPECTED_BANDS := {
 	"marksman": {"basic": Vector2(4.2, 5.3), "enhanced": Vector2(6.0, 7.1)},
 	"support": {"basic": Vector2(2.8, 3.2), "ranged": Vector2(4.1, 4.9)},
 }
-const HERO_ROLES := {"bramble": "marksman", "ember": "fighter", "tide": "mage"}
+const HERO_ROLES := {"bramble": "marksman", "ember": "fighter", "tide": "mage", "valen": "assassin"}
 
 var _fail := 0
 var g

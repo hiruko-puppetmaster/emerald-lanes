@@ -246,7 +246,7 @@ func _test_walkability() -> void:
 		_check(g._is_walkable(Vector2(1500.0, D.WALK_Y_MAX - r - 1.0), r), "inside bottom bound walkable r=%.0f" % r)
 		_check(not g._is_walkable(Vector2(1500.0, D.WALK_Y_MAX - r + 0.5), r), "outside bottom bound blocked r=%.0f" % r)
 	# open grass away from lanes, river and plazas is walkable
-	for p in [Vector2(1500.0, 1700.0), Vector2(1750.0, 1500.0), Vector2(500.0, 900.0), Vector2(900.0, 1750.0), Vector2(1500.0, 600.0), STAGE]:
+	for p in [Vector2(1500.0, 1700.0), Vector2(1700.0, 1620.0), Vector2(500.0, 900.0), Vector2(900.0, 1750.0), Vector2(1500.0, 600.0), STAGE]:
 		_check(g._dist_to_lane(p) > D.WALK_LANE_HALF, "grass point %s is off every lane strip (dist %.1f)" % [str(p), g._dist_to_lane(p)])
 		_check(g._is_walkable(p, 7.0), "grass point %s is walkable" % str(p))
 		_check(g._is_walkable(p, 8.0), "grass point %s is walkable for r=8" % str(p))
@@ -314,6 +314,14 @@ func _test_walkability() -> void:
 	# the bridge ends are dry land at the map's corner arcs for both teams
 	_check(g._is_walkable(D.river_point(350.0, 0.0), 8.0), "top-left corner bridge spans the arc crossing")
 	_check(g._is_walkable(D.river_point(1858.0, 0.0), 8.0), "bottom-right corner bridge spans the arc crossing")
+	# jungle stone walls block walking while bushes remain walkable and report bush index
+	_check(D.JUNGLE_WALLS.size() >= 12, "jungle stone walls defined")
+	var w0: Array = D.JUNGLE_WALLS[0]
+	var w0_mid: Vector2 = (w0[0] + w0[1]) * 0.5
+	_check(not g._is_walkable(w0_mid, 8.0), "jungle stone wall midpoint blocks walking")
+	_check(D.BUSHES.size() >= 36, "ambush bushes defined")
+	var b0: Array = D.BUSHES[0]
+	_check(D.in_bush(b0[0]) == 0 and g._is_walkable(b0[0], 8.0), "bush centre is detectable and walkable")
 
 
 func _test_move_entity() -> void:

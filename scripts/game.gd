@@ -49,6 +49,7 @@ var winner := -1
 var match_over_t := 0.0
 
 var player = null
+var selected_hero := "bramble"
 # Per-lane waypoint routes: routes_blue[lane] (blue base -> red core) and
 # routes_red[lane] (red base -> blue core), lane order top/mid/bottom.
 var routes_blue: Array = []
@@ -237,7 +238,9 @@ func _is_walkable(p: Vector2, r: float) -> bool:
 		return false
 	if Data.on_bridge(p, r):
 		return true
-	return not Data.river_water_at(p, r)
+	if Data.river_water_at(p, r):
+		return false
+	return not Data.in_jungle_wall(p, r)
 
 
 # ===========================================================================
@@ -303,8 +306,13 @@ func _reset_match() -> void:
 	# mirror (Bramble mid / Ember top / Tide bottom), so every matchup is
 	# repeated on the opposite side of the map.
 	var hero_lanes := [Data.LANE_MID, Data.LANE_TOP, Data.LANE_BOT]
-	var blue_roster := ["bramble", "tide", "ember"]
-	var red_roster := ["bramble", "ember", "tide"]
+	var pick: String = selected_hero if Data.HEROES.has(selected_hero) else "bramble"
+	var allies := []
+	for k in ["tide", "ember", "bramble", "valen"]:
+		if k != pick and allies.size() < 2:
+			allies.append(k)
+	var blue_roster := [pick, allies[0], allies[1]]
+	var red_roster := [pick, allies[1], allies[0]]
 	for i in range(3):
 		var hb = _make_hero(blue_roster[i], Data.BLUE, Data.HERO_SPAWNS[Data.BLUE][i], i == 0)
 		hb.lane = hero_lanes[i]
@@ -334,7 +342,7 @@ func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dicti
 		"anim_t": 0.0, "attack_anim_t": 0.0, "cast_anim_t": 0.0, "hit_flash_t": 0.0,
 		"ai_state": "lane", "ai_skill_wait": 0.0, "retreat_at": retreat_at, "engage": float(hd.bot.engage),
 		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
-		"lane": Data.LANE_MID, "atk_target": null, "atk_target_t": -99.0,
+		"lane": Data.LANE_MID, "atk_target": null, "atk_target_t": -99.0, "in_bush": -1, "bush_reveal_t": 0.0, "stun_t": 0.0, "mark_t": 0.0, "mark_by": -1,
 	}
 	# Bots (and the debug-autoplay player) start with their level-1 point spent;
 	# a manual player keeps the point so the "+" badges are the first lesson.
@@ -515,9 +523,23 @@ func _cancel_hovered() -> bool:
 func _touch_down(idx: int, pos: Vector2) -> void:
 	match state:
 		State.MENU:
-			var lm: Dictionary = Data.hud_layout(_vp())
+			var vp_m: Vector2 = _vp()
+			var lm: Dictionary = Data.hud_layout(vp_m)
 			if (lm.start as Rect2).grow(8.0).has_point(pos):
 				start_match()
+				return
+			var n_cards: int = Data.HERO_LIST.size()
+			var cw: float = 104.0 if n_cards >= 4 else 100.0
+			var chh: float = 94.0
+			var gap: float = 6.0 if n_cards >= 4 else 8.0
+			var total_w: float = cw * float(n_cards) + gap * float(n_cards - 1)
+			var x0: float = round(vp_m.x * 0.5 - total_w * 0.5)
+			var y0: float = 60.0
+			for ci in range(n_cards):
+				var cr := Rect2(x0 + float(ci) * (cw + gap), y0, cw, chh)
+				if cr.has_point(pos):
+					selected_hero = str(Data.HERO_LIST[ci])
+					return
 		State.ENDED:
 			var le: Dictionary = Data.hud_layout(_vp())
 			if (le.again as Rect2).grow(8.0).has_point(pos):
@@ -739,7 +761,7 @@ func _pick_assist_target(k: int):
 		var best = null
 		var best_score: float = 1e9
 		for h in heroes:
-			if h.team == player.team or not h.alive:
+			if h.team == player.team or not h.alive or not is_hero_visible_to(h, int(player.team)):
 				continue
 			var dh: float = h.pos.distance_to(player.pos)
 			if dh <= lim:
@@ -1114,7 +1136,7 @@ func _spawn_minion(team: int, kind: String, pos: Vector2, hp_mult: float, dmg_mu
 		"hp": hp, "max_hp": hp, "dmg": float(md.dmg) * dmg_mult, "reach": float(md.reach), "aggro": float(md.aggro),
 		"rate": float(md.rate), "speed": float(md.speed), "gold": int(round(float(md.gold) * gold_mult)), "xp": int(md.xp), "proj": md.proj,
 		"struct_mult": float(md.struct_mult), "sheet_row": int(md.sheet_row), "alive": true, "atk_cd": 0.3,
-		"target": null, "state": Data.MINION_STATE_MARCH, "wp": 0, "route": route, "facing": Vector2(1.0 if team == Data.BLUE else -1.0, 0.0),
+		"target": null, "state": Data.MINION_STATE_MARCH, "mark_t": 0.0, "mark_by": -1, "stun_t": 0.0, "wp": 0, "route": route, "facing": Vector2(1.0 if team == Data.BLUE else -1.0, 0.0),
 		"face_sign": 1 if team == Data.BLUE else -1, "moving": false, "anim_t": sim_rng.randf_range(0.0, 1.0),
 		"slow_t": 0.0, "slow_amt": 0.0, "hit_flash_t": 0.0,
 	})
@@ -1159,7 +1181,7 @@ func _structure_pick_target(s: Dictionary):
 	if best != null:
 		return best
 	for h in heroes:
-		if h.team == s.team or not h.alive:
+		if h.team == s.team or not h.alive or not is_hero_visible_to(h, int(s.team)):
 			continue
 		var d: float = h.pos.distance_to(s.pos) - float(h.radius)
 		if d <= float(s.range) and d < best_d:
@@ -1239,6 +1261,44 @@ func _move_entity(e, disp: Vector2) -> void:
 		e.pos = ny
 
 
+func is_hero_visible_to(h, viewer_team: int) -> bool:
+	if h == null or not h.alive:
+		return false
+	if int(h.team) == viewer_team:
+		return true
+	var b_idx: int = int(h.get("in_bush", -1))
+	if b_idx < 0:
+		return true
+	if float(h.get("bush_reveal_t", 0.0)) > 0.0:
+		return true
+	for eh in heroes:
+		if not eh.alive or int(eh.team) != viewer_team:
+			continue
+		if int(eh.get("in_bush", -1)) == b_idx or eh.pos.distance_to(h.pos) <= 52.0:
+			return true
+	for em in minions:
+		if not em.alive or int(em.team) != viewer_team:
+			continue
+		if Data.in_bush(em.pos) == b_idx or em.pos.distance_to(h.pos) <= 52.0:
+			return true
+	for s in structures:
+		if not s.alive or int(s.team) != viewer_team:
+			continue
+		if s.pos.distance_to(h.pos) <= float(s.range):
+			return true
+	return false
+
+
+func _apply_abyss_mark(src, tgt) -> void:
+	if src == null or tgt == null or not tgt.alive:
+		return
+	if tgt.get("is_struct", false):
+		return
+	tgt.mark_t = 4.5
+	tgt.mark_by = int(src.team)
+	_add_fx({"type": "ring", "pos": tgt.pos + Vector2(0.0, -14.0), "color": Color(0.28, 0.88, 1.0), "t": 0.0, "dur": 0.25, "r0": 3.0, "r1": 13.0, "w": 1.5})
+
+
 func _update_heroes(dt: float) -> void:
 	for h in heroes:
 		for k in range(3):
@@ -1260,6 +1320,14 @@ func _update_heroes(dt: float) -> void:
 			h.attack_anim_t = maxf(0.0, float(h.attack_anim_t) - dt)
 		if h.cast_anim_t > 0.0:
 			h.cast_anim_t = maxf(0.0, float(h.cast_anim_t) - dt)
+		if float(h.get("bush_reveal_t", 0.0)) > 0.0:
+			h.bush_reveal_t = maxf(0.0, float(h.bush_reveal_t) - dt)
+		if float(h.get("stun_t", 0.0)) > 0.0:
+			h.stun_t = maxf(0.0, float(h.stun_t) - dt)
+		if float(h.get("mark_t", 0.0)) > 0.0:
+			h.mark_t = maxf(0.0, float(h.mark_t) - dt)
+			if h.mark_t <= 0.0:
+				h.mark_by = -1
 		# Bots and the debug-autoplay player spend banked skill points at once;
 		# a manual player keeps them for the "+" badges (or AUTO).
 		if int(h.skill_points) > 0 and _should_auto_level(h):
@@ -1269,7 +1337,11 @@ func _update_heroes(dt: float) -> void:
 			if h.respawn_t <= 0.0:
 				_respawn_hero(h)
 			continue
+		h.in_bush = Data.in_bush(h.pos)
 		h.move = Vector2.ZERO
+		if float(h.get("stun_t", 0.0)) > 0.0:
+			h.moving = false
+			continue
 		if h.is_player and not debug_autoplay:
 			_player_control(h, dt)
 		elif not debug_freeze_bots:
@@ -1388,7 +1460,7 @@ func _minion_pick_target(m):
 	var best = null
 	var best_d := 1e9
 	for eh in heroes:
-		if eh.team == m.team or not eh.alive:
+		if eh.team == m.team or not eh.alive or not is_hero_visible_to(eh, int(m.team)):
 			continue
 		var d: float = eh.pos.distance_to(m.pos)
 		if d > aggro + float(eh.radius):
@@ -1410,7 +1482,7 @@ func _minion_pick_target(m):
 		return best
 	# 3) closest enemy hero
 	for eh in heroes:
-		if eh.team == m.team or not eh.alive:
+		if eh.team == m.team or not eh.alive or not is_hero_visible_to(eh, int(m.team)):
 			continue
 		var d3: float = eh.pos.distance_to(m.pos)
 		if d3 <= aggro + float(eh.radius) and d3 < best_d:
@@ -1441,6 +1513,14 @@ func _update_minions(dt: float) -> void:
 				m.slow_amt = 0.0
 		if m.hit_flash_t > 0.0:
 			m.hit_flash_t = maxf(0.0, m.hit_flash_t - dt)
+		if float(m.get("mark_t", 0.0)) > 0.0:
+			m.mark_t = maxf(0.0, float(m.mark_t) - dt)
+			if m.mark_t <= 0.0:
+				m.mark_by = -1
+		if float(m.get("stun_t", 0.0)) > 0.0:
+			m.stun_t = maxf(0.0, float(m.stun_t) - dt)
+			m.moving = false
+			continue
 		# --- strict aggro 2-state FSM: MARCH <-> COMBAT -------------------
 		var pick = _minion_pick_target(m)
 		if pick != null:
@@ -1776,6 +1856,8 @@ func _perform_basic_attack(h, tgt, reach: float) -> void:
 	# Track who this hero is attacking so minions can bodyguard allied heroes.
 	h.atk_target = tgt
 	h.atk_target_t = time
+	if int(h.get("in_bush", -1)) >= 0:
+		h.bush_reveal_t = 1.5
 	var dv: Vector2 = tgt.pos - h.pos
 	if dv.length() > 0.5:
 		h.facing = dv.normalized()
@@ -1788,6 +1870,8 @@ func _perform_basic_attack(h, tgt, reach: float) -> void:
 	if proj_kind == "":
 		# melee swipe
 		_deal_damage(h, tgt, dmg, "basic", true)
+		if h.kind == "valen" and not tgt.get("is_struct", false):
+			_apply_abyss_mark(h, tgt)
 		_add_fx({"type": "slash", "pos": h.pos + Vector2(0.0, -7.0), "dir": h.facing, "color": Color(1.0, 0.85, 0.55), "t": 0.0, "dur": 0.18, "range": reach + 8.0, "arc": 100.0})
 		_add_fx({"type": "hit", "pos": tgt.pos + Vector2(0.0, -8.0), "color": Color(1.0, 0.92, 0.7), "t": 0.0, "dur": 0.12, "size": 0.9})
 	else:
@@ -1809,7 +1893,7 @@ func _pick_player_attack_target(h, reach: float, pref: int):
 		var hb = null
 		var hbd: float = 1e9
 		for e in heroes:
-			if e.team == h.team or not e.alive:
+			if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 				continue
 			var dh: float = e.pos.distance_to(h.pos) - float(e.radius)
 			if dh <= max_d and dh < hbd:
@@ -1839,7 +1923,7 @@ func _pick_player_attack_target(h, reach: float, pref: int):
 	if mb != null:
 		return mb
 	for e in heroes:
-		if e.team == h.team or not e.alive:
+		if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 			continue
 		var d: float = e.pos.distance_to(h.pos) - float(e.radius)
 		if d <= max_d and d < mbd:
@@ -1948,7 +2032,7 @@ func _pick_attack_target(h, reach: float):
 		elif prefer_hero:
 			prio = 0.0
 		for e in lst:
-			if e.team == h.team or not e.alive:
+			if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 				continue
 			var d: float = e.pos.distance_to(h.pos) - float(e.radius)
 			if d <= reach + 2.0:
@@ -1970,7 +2054,7 @@ func _pick_attack_target(h, reach: float):
 				best_score = d + 30.0
 		if best == null:
 			for e in heroes:
-				if e.team == h.team or not e.alive:
+				if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 					continue
 				var d: float = e.pos.distance_to(h.pos) - float(e.radius)
 				if d <= reach + 2.0 and d < best_score:
@@ -2280,7 +2364,7 @@ func _skill_dmg(h, k: int, sk: Dictionary) -> float:
 
 
 func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
-	if h == null or not h.alive:
+	if h == null or not h.alive or float(h.get("stun_t", 0.0)) > 0.0:
 		return false
 	if int(h.ranks[k]) <= 0:
 		return false
@@ -2297,6 +2381,8 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		h.face_sign = -1
 	h.cd[k] = float(sk.cd)
 	h.cast_anim_t = 0.28
+	if int(h.get("in_bush", -1)) >= 0:
+		h.bush_reveal_t = 1.5
 	var stype: String = sk.type
 	var col: Color = sk.color
 	var dmg: float = _skill_dmg(h, k, sk)
@@ -2316,15 +2402,26 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		var arc: float = deg_to_rad(float(sk.arc))
 		for lst in [heroes, minions]:
 			for e in lst:
-				if e.team == h.team or not e.alive:
+				if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 					continue
 				var dv: Vector2 = e.pos - h.pos
 				var d: float = dv.length()
 				if d - float(e.radius) <= reach:
 					var ang: float = absf(dir.angle_to(dv.normalized())) if d > 0.5 else 0.0
 					if ang <= arc * 0.5:
+						var was_marked: bool = float(e.get("mark_t", 0.0)) > 0.0 and int(e.get("mark_by", -1)) == int(h.team)
 						_deal_damage(h, e, dmg, "skill", false)
 						_add_fx({"type": "hit", "pos": e.pos + Vector2(0.0, -8.0), "color": col, "t": 0.0, "dur": 0.16, "size": 1.2})
+						if e.alive:
+							if float(sk.get("stun_marked", 0.0)) > 0.0 and was_marked:
+								e.stun_t = maxf(float(e.get("stun_t", 0.0)), float(sk.stun_marked))
+								_add_ftext(e.pos + Vector2(0.0, -34.0), "STUNNED!", Color(1.0, 0.9, 0.35), 0.9, 1)
+							if float(sk.get("displace_side", 0.0)) > 0.0:
+								var perp: Vector2 = Vector2(-dir.y, dir.x)
+								var side_s: float = 1.0 if dv.dot(perp) >= 0.0 else -1.0
+								_move_entity(e, perp * side_s * float(sk.displace_side))
+							if bool(sk.get("marks", false)):
+								_apply_abyss_mark(h, e)
 		_add_fx({"type": "slash", "pos": h.pos + Vector2(0.0, -6.0), "dir": dir, "color": col, "t": 0.0, "dur": 0.28, "range": reach, "arc": float(sk.arc)})
 		_add_fx({"type": "flash", "pos": h.pos + dir * 18.0 + Vector2(0.0, -6.0), "color": Color(1.0, 0.95, 0.75), "t": 0.0, "dur": 0.18, "r": 16.0})
 		shake = maxf(shake, 1.0)
@@ -2333,28 +2430,43 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		var end_p: Vector2 = h.pos
 		var step_len: float = 4.0
 		var dist: float = 0.0
+		# Allow dashing over thin jungle stone walls onto a valid walkable landing spot
 		while dist + step_len <= max_len:
 			var probe: Vector2 = h.pos + dir * (dist + step_len)
-			if not _is_walkable(probe, float(h.radius)):
+			if probe.x < Data.WALK_X_MIN + float(h.radius) or probe.x > Data.WALK_X_MAX - float(h.radius):
+				break
+			if probe.y < Data.WALK_Y_MIN + float(h.radius) or probe.y > Data.WALK_Y_MAX - float(h.radius):
+				break
+			if Data.river_water_at(probe, float(h.radius)) and not Data.on_bridge(probe, float(h.radius)):
 				break
 			dist += step_len
-			end_p = probe
+			if _is_walkable(probe, float(h.radius)):
+				end_p = probe
 		var from_p: Vector2 = h.pos
 		var width: float = float(sk.width) * 0.5
 		# damage every enemy along the dash corridor
 		var seg: Vector2 = end_p - from_p
 		var seg_len: float = seg.length()
+		var dash_reset := false
 		for lst in [heroes, minions]:
 			for e in lst:
-				if e.team == h.team or not e.alive:
+				if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
 					continue
 				var t: float = 0.0
 				if seg_len > 0.5:
 					t = clampf((e.pos - from_p).dot(seg) / (seg_len * seg_len), 0.0, 1.0)
 				var closest: Vector2 = from_p + seg * t
 				if closest.distance_to(e.pos) <= width + float(e.radius) + 2.0:
+					var was_marked: bool = float(e.get("mark_t", 0.0)) > 0.0 and int(e.get("mark_by", -1)) == int(h.team)
 					_deal_damage(h, e, dmg, "skill", false)
 					_add_fx({"type": "hit", "pos": e.pos + Vector2(0.0, -8.0), "color": col, "t": 0.0, "dur": 0.16, "size": 1.1})
+					if bool(sk.get("reset_on_marked", false)) and was_marked:
+						e.mark_t = 0.0
+						e.mark_by = -1
+						dash_reset = true
+		if dash_reset:
+			h.cd[k] = 0.0
+			_add_ftext(end_p + Vector2(0.0, -38.0), "RESET!", Color(0.32, 0.92, 1.0), 0.9, 1)
 		h.pos = end_p
 		var trail_col: Color = col
 		for i in range(5):
@@ -2529,7 +2641,7 @@ func _nearest_enemy(pos: Vector2, team: int, max_range: float, heroes_only: bool
 	var best = null
 	var best_d: float = max_range
 	for e in heroes:
-		if e.team == team or not e.alive:
+		if e.team == team or not e.alive or not is_hero_visible_to(e, team):
 			continue
 		var d: float = e.pos.distance_to(pos)
 		if d < best_d:

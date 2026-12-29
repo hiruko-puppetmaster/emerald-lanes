@@ -169,9 +169,9 @@ static func _draw_ghost(ci: CanvasItem, f: Dictionary, p: float) -> void:
 	var sign_i: int = int(f.get("face_sign", 1))
 	var hd: Dictionary = Data.HEROES[f.kind]
 	var tex := Art.tex("heroes")
-	var src := Rect2(0.0, float(hd.row) * 24.0, 24.0, 24.0)
-	var pos := Vector2(f.pos.x - 12.0, f.pos.y - 23.0)
-	ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, sign_i), src, tint)
+	var src := Rect2(0.0, float(hd.row) * 48.0, 48.0, 48.0)
+	var pos := Vector2(f.pos.x - 24.0, f.pos.y - 43.0)
+	ci.draw_texture_rect_region(tex, _flip_rect(pos, 48.0, 48.0, sign_i), src, tint)
 
 
 static func _draw_slash(ci: CanvasItem, f: Dictionary, p: float) -> void:
@@ -240,21 +240,25 @@ static func _draw_entities(ci: CanvasItem, g) -> void:
 
 static func _draw_structure(ci: CanvasItem, s: Dictionary) -> void:
 	var tex := Art.tex("structures")
-	_shadow(ci, s.pos + Vector2(0.0, 2.0), 21.0, 6.5, 0.36)
+	_shadow(ci, s.pos + Vector2(0.0, 3.0), 31.0, 9.5, 0.36)
 	var row: int = int(s.sprite_row)
 	var src := Rect2(0.0, float(row) * 48.0, 48.0, 48.0)
-	ci.draw_texture_rect_region(tex, Rect2(round(s.pos.x - 24.0), round(s.pos.y - 44.0), 48.0, 48.0), src)
+	ci.draw_texture_rect_region(tex, Rect2(round(s.pos.x - 38.0), round(s.pos.y - 70.0), 76.0, 76.0), src)
 
 
 static func _draw_hero(ci: CanvasItem, h, g) -> void:
+	if g.player != null and not g.is_hero_visible_to(h, int(g.player.team)):
+		return
 	var hd: Dictionary = Data.HEROES[h.kind]
 	var row: int = int(hd.row)
-	_shadow(ci, h.pos, 8.5, 3.6, 0.36)
+	var concealed: bool = int(h.get("in_bush", -1)) >= 0 and float(h.get("bush_reveal_t", 0.0)) <= 0.0
+	var alpha: float = 0.58 if concealed else 1.0
+	_shadow(ci, h.pos, 13.5, 5.2, 0.34 * alpha)
 	if h.is_player:
 		# soft gold foot ring so the player is easy to find in a mirrored scrum
 		var pc: Color = Data.GOLD
-		pc.a = 0.62 + 0.22 * sin(float(g.time) * 5.0)
-		_draw_ring_px(ci, h.pos, 9.5, 1.5, pc, 14)
+		pc.a = (0.58 + 0.20 * sin(float(g.time) * 5.0)) * alpha
+		_draw_ring_px(ci, h.pos, 14.5, 1.5, pc, 18)
 	var frame := 0
 	if h.attack_anim_t > 0.0 or h.cast_anim_t > 0.0:
 		frame = 1
@@ -262,50 +266,53 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 		frame = 1
 	var bob: float = -1.0 if (h.moving and frame == 1) else 0.0
 	var tex := Art.tex("heroes")
-	var src := Rect2(float(frame) * 24.0, float(row) * 24.0, 24.0, 24.0)
-	var pos := Vector2(round(h.pos.x - 12.0), round(h.pos.y - 23.0 + bob))
+	var src := Rect2(float(frame) * 48.0, float(row) * 48.0, 48.0, 48.0)
+	var sz := 48.0
+	var pos := Vector2(round(h.pos.x - sz * 0.5), round(h.pos.y - 43.0 + bob))
 	if h.slow_t > 0.0:
-		# frosty feet ring
 		var fc := Color(0.55, 0.82, 1.0, 0.55)
-		_draw_ring_px(ci, h.pos, 8.0, 1.5, fc, 12)
-	ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(h.face_sign)), src)
+		_draw_ring_px(ci, h.pos, 13.0, 1.5, fc, 14)
+	if float(h.get("stun_t", 0.0)) > 0.0:
+		_draw_ring_px(ci, h.pos + Vector2(0.0, -40.0), 8.0, 1.5, Color(1.0, 0.88, 0.32, 0.9), 12)
+	var mod := Color(1.0, 1.0, 1.0, alpha)
+	ci.draw_texture_rect_region(tex, _flip_rect(pos, sz, sz, int(h.face_sign)), src, mod)
 	if h.hit_flash_t > 0.0:
-		var m := Color(2.6, 2.6, 2.6, 0.85)
-		ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(h.face_sign)), src, m)
+		var m := Color(2.6, 2.6, 2.6, 0.85 * alpha)
+		ci.draw_texture_rect_region(tex, _flip_rect(pos, sz, sz, int(h.face_sign)), src, m)
 
 
 static func _draw_minion(ci: CanvasItem, m) -> void:
 	var team_row: int = 0 if m.team == Data.BLUE else 2
 	if m.kind == "super":
 		var tex_s := Art.tex("super")
-		_shadow(ci, m.pos, 8.5, 3.6, 0.36)
+		_shadow(ci, m.pos, 12.5, 5.2, 0.36)
 		var frame_s: int = 1 if (m.moving and int(m.anim_t * 7.0) % 2 == 1) else 0
 		var row_s: int = 0 if m.team == Data.BLUE else 1
 		var src_s := Rect2(float(frame_s) * 24.0, float(row_s) * 24.0, 24.0, 24.0)
-		var bob_s: float = -1.0 if (m.moving and frame_s == 1) else 0.0
-		var pos_s := Vector2(round(m.pos.x - 12.0), round(m.pos.y - 23.0 + bob_s))
-		ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 24.0, 24.0, int(m.face_sign)), src_s)
+		var bob_s: float = -1.5 if (m.moving and frame_s == 1) else 0.0
+		var pos_s := Vector2(round(m.pos.x - 18.0), round(m.pos.y - 34.0 + bob_s))
+		ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 36.0, 36.0, int(m.face_sign)), src_s)
 		if m.hit_flash_t > 0.0:
-			ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 24.0, 24.0, int(m.face_sign)), src_s, Color(2.6, 2.6, 2.6, 0.85))
+			ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 36.0, 36.0, int(m.face_sign)), src_s, Color(2.6, 2.6, 2.6, 0.85))
 		return
 	if m.kind == "siege":
 		var tex := Art.tex("siege")
-		_shadow(ci, m.pos, 11.0, 4.2, 0.34)
+		_shadow(ci, m.pos, 15.0, 6.0, 0.34)
 		var frame: int = 1 if (m.moving and int(m.anim_t * 7.0) % 2 == 1) else 0
 		var row: int = 0 if m.team == Data.BLUE else 1
 		var src := Rect2(float(frame) * 24.0, float(row) * 24.0, 24.0, 24.0)
 		var bob: float = -1.0 if (m.moving and frame == 1) else 0.0
-		var pos := Vector2(round(m.pos.x - 12.0), round(m.pos.y - 23.0 + bob))
-		ci.draw_texture_rect_region(tex, _flip_rect(pos, 24.0, 24.0, int(m.face_sign)), src)
+		var pos := Vector2(round(m.pos.x - 18.0), round(m.pos.y - 34.0 + bob))
+		ci.draw_texture_rect_region(tex, _flip_rect(pos, 36.0, 36.0, int(m.face_sign)), src)
 		return
 	var tex2 := Art.tex("minions")
-	_shadow(ci, m.pos, 5.5, 2.4, 0.32)
+	_shadow(ci, m.pos, 8.0, 3.4, 0.32)
 	var frame2: int = 1 if (m.moving and int(m.anim_t * 8.0) % 2 == 1) else 0
 	var row2: int = team_row + int(m.sheet_row)
 	var src2 := Rect2(float(frame2) * 16.0, float(row2) * 16.0, 16.0, 16.0)
 	var bob2: float = -1.0 if (m.moving and frame2 == 1) else 0.0
-	var pos2 := Vector2(round(m.pos.x - 8.0), round(m.pos.y - 15.0 + bob2))
-	ci.draw_texture_rect_region(tex2, _flip_rect(pos2, 16.0, 16.0, int(m.face_sign)), src2)
+	var pos2 := Vector2(round(m.pos.x - 12.0), round(m.pos.y - 22.0 + bob2))
+	ci.draw_texture_rect_region(tex2, _flip_rect(pos2, 24.0, 24.0, int(m.face_sign)), src2)
 
 
 # ===========================================================================
@@ -415,8 +422,8 @@ static func _draw_bars(ci: CanvasItem, g) -> void:
 	for s in g.structures:
 		if not s.alive:
 			continue
-		var w: float = 40.0 if s.cls == "tower" else 46.0
-		var by: float = s.pos.y - (60.0 if s.cls == "tower" else 56.0)
+		var w: float = 52.0 if s.cls == "tower" else 58.0
+		var by: float = s.pos.y - (84.0 if s.cls == "tower" else 80.0)
 		var r := Rect2(round(s.pos.x - w * 0.5), round(by), w, 4.0)
 		var frac: float = float(s.hp) / float(s.max_hp)
 		var col: Color = Data.TEAM_COLOR[s.team]
@@ -439,29 +446,46 @@ static func _draw_bars(ci: CanvasItem, g) -> void:
 	for h in g.heroes:
 		if not h.alive:
 			continue
-		var w2 := 26.0
-		var bx: float = round(h.pos.x - w2 * 0.5)
-		var by2: float = round(h.pos.y - 34.0)
+		if g.player != null and not g.is_hero_visible_to(h, int(g.player.team)):
+			continue
+		var w2 := 34.0
+		var bx: float = round(h.pos.x - w2 * 0.5) + 3.0
+		var by2: float = round(h.pos.y - 50.0)
+		if h.is_player:
+			Art.text(ci, str(h.name), Vector2(round(h.pos.x), by2 - 9.0), Data.UI_TEXT, 1, 1, true)
+		if float(h.get("mark_t", 0.0)) > 0.0:
+			var mc := Vector2(round(h.pos.x), by2 - 9.0)
+			var dia := PackedVector2Array([mc + Vector2(0, -4), mc + Vector2(6, 0), mc + Vector2(0, 4), mc + Vector2(-6, 0)])
+			ci.draw_colored_polygon(dia, Color(0.06, 0.16, 0.24, 0.92))
+			ci.draw_polyline(PackedVector2Array([dia[0], dia[1], dia[2], dia[3], dia[0]]), Color(0.28, 0.92, 1.0, 0.95), 1.2)
+			ci.draw_circle(mc, 1.8, Color(0.75, 0.98, 1.0, 1.0))
 		var frac2: float = float(h.hp) / float(h.max_hp)
 		var fill: Color = Data.HP_GREEN
 		if not h.is_player:
 			fill = Color(0.35, 0.78, 1.0) if h.team == g.player.team else Data.HP_RED
-		var rr := Rect2(bx, by2, w2, 3.0)
+		var rr := Rect2(bx, by2, w2, 4.0)
 		_bordered_bar(ci, rr, frac2, fill, Data.GOLD if h.is_player else fill.lightened(0.35))
+		# subtle 4-segment ticks across the hero HP bar
+		for seg in range(1, 4):
+			var sx2: float = round(bx + w2 * (float(seg) / 4.0))
+			ci.draw_line(Vector2(sx2, by2), Vector2(sx2, by2 + 3.0), Color(0.06, 0.08, 0.13, 0.65), 1.0)
 		if h.shield > 0.0:
 			var sf: float = clampf(float(h.shield) / float(h.max_hp), 0.0, 1.0)
 			var sw: float = maxf(1.0, round(w2 * sf))
-			ci.draw_rect(Rect2(bx, by2, sw, 3.0), Color(0.6, 0.9, 1.0, 0.85), true)
-		# level tag
+			ci.draw_rect(Rect2(bx, by2, sw, 4.0), Color(0.6, 0.9, 1.0, 0.85), true)
+		# circular level badge on the left of the HP bar
+		var badge_c := Vector2(bx - 5.0, by2 + 2.0)
+		ci.draw_circle(badge_c, 5.5, Data.UI_BORDER_DARK)
+		ci.draw_circle(badge_c, 4.5, Color(0.12, 0.16, 0.24, 0.96))
 		var lv_col: Color = Data.GOLD if h.is_player else Data.UI_TEXT
-		Art.text(ci, str(int(h.level)), Vector2(bx - 3.0, by2 - 2.0), lv_col, 1, 2, true)
+		Art.text(ci, str(int(h.level)), Vector2(badge_c.x + 1.0, badge_c.y - 3.0), lv_col, 1, 1, false)
 		# slow indicator tick
 		if h.slow_t > 0.0:
-			ci.draw_rect(Rect2(bx, by2 + 4.0, w2 * 0.1, 1.0), Color(0.55, 0.82, 1.0, 0.9), true)
+			ci.draw_rect(Rect2(bx, by2 + 5.0, w2 * 0.1, 1.0), Color(0.55, 0.82, 1.0, 0.9), true)
 		if h.is_player and g.player != null and g.player.alive:
 			var bounce: float = 2.0 + sin(g.time * 5.0) * 1.5
 			var cx: float = h.pos.x
-			var ty: float = by2 - 10.0 - bounce
+			var ty: float = by2 - 16.0 - bounce
 			var tri := PackedVector2Array([Vector2(cx - 4.0, ty - 4.0), Vector2(cx + 4.0, ty - 4.0), Vector2(cx, ty + 1.0)])
 			ci.draw_colored_polygon(tri, Data.UI_BORDER_DARK)
 			var tri2 := PackedVector2Array([Vector2(cx - 3.0, ty - 3.0), Vector2(cx + 3.0, ty - 3.0), Vector2(cx, ty)])
@@ -470,13 +494,19 @@ static func _draw_bars(ci: CanvasItem, g) -> void:
 	for m in g.minions:
 		if not m.alive:
 			continue
-		var w3: float = 18.0 if m.kind == "super" else (16.0 if m.kind == "siege" else 12.0)
+		var w3: float = 24.0 if m.kind == "super" else (22.0 if m.kind == "siege" else 16.0)
 		var bx2: float = round(m.pos.x - w3 * 0.5)
-		var by3: float = round(m.pos.y - (32.0 if m.kind == "super" else (28.0 if m.kind == "siege" else 20.0)))
+		var by3: float = round(m.pos.y - (44.0 if m.kind == "super" else (42.0 if m.kind == "siege" else 28.0)))
 		var frac3: float = clampf(float(m.hp) / float(m.max_hp), 0.0, 1.0)
 		var col3: Color = Color(0.35, 0.72, 1.0) if m.team == Data.BLUE else Color(1.0, 0.4, 0.34)
 		if m.team != g.player.team:
 			col3 = Data.TEAM_COLOR[m.team].lightened(0.15)
+		if float(m.get("mark_t", 0.0)) > 0.0:
+			var mmc := Vector2(round(m.pos.x), by3 - 6.0)
+			var mdia := PackedVector2Array([mmc + Vector2(0, -3), mmc + Vector2(5, 0), mmc + Vector2(0, 3), mmc + Vector2(-5, 0)])
+			ci.draw_colored_polygon(mdia, Color(0.06, 0.16, 0.24, 0.9))
+			ci.draw_polyline(PackedVector2Array([mdia[0], mdia[1], mdia[2], mdia[3], mdia[0]]), Color(0.28, 0.92, 1.0, 0.95), 1.0)
+			ci.draw_circle(mmc, 1.3, Color(0.8, 0.98, 1.0, 1.0))
 		if frac3 < 0.999:
 			ci.draw_rect(Rect2(bx2 - 1.0, by3 - 1.0, w3 + 2.0, 4.0), Data.UI_BORDER_DARK, true)
 			ci.draw_rect(Rect2(bx2, by3, w3, 2.0), Color(0.06, 0.08, 0.13, 0.95), true)

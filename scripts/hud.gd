@@ -146,7 +146,7 @@ func _hero_portrait(pos: Vector2, kind: String, scale: int, frame: int = 0) -> v
 	var tex: Texture2D = Art.tex("heroes")
 	if tex == null:
 		return
-	var src := Rect2(float(frame) * 24.0, float(hd.row) * 24.0, 24.0, 24.0)
+	var src := Rect2(float(frame) * 48.0, float(hd.row) * 48.0, 48.0, 48.0)
 	draw_texture_rect_region(tex, Rect2(pos.x, pos.y, 24.0 * float(scale), 24.0 * float(scale)), src)
 
 
@@ -310,6 +310,8 @@ func _draw_minimap(l: Dictionary) -> void:
 	# heroes
 	for hh in game.heroes:
 		if not hh.alive:
+			continue
+		if game.player != null and not game.is_hero_visible_to(hh, int(game.player.team)):
 			continue
 		var hp: Vector2 = Vector2(x0 + hh.pos.x * sc, y0 + hh.pos.y * sc)
 		if hh.is_player:
@@ -960,20 +962,21 @@ func _draw_menu(vp: Vector2, l: Dictionary) -> void:
 	Art.text(self, "EMERALD LANES", Vector2(cx + 2.0, 21.0 + 2.0), Color(0.02, 0.1, 0.08, 0.9), 3, 1, false)
 	Art.text(self, "EMERALD LANES", Vector2(cx, 21.0), Color(0.72, 0.96, 0.55), 3, 1, false)
 	Art.text(self, "PIXEL ART 3-LANE MOBA PROTOTYPE", Vector2(cx, 46.0), Data.GOLD, 1, 1, true)
-	# hero cards
-	var cw: float = 100.0
+	# hero cards (tap any card to pick your hero)
+	var kinds: Array = Data.HERO_LIST
+	var n_cards: int = kinds.size()
+	var cw: float = 104.0 if n_cards >= 4 else 100.0
 	var chh: float = 94.0
-	var gap: float = 8.0
-	var total: float = cw * 3.0 + gap * 2.0
+	var gap: float = 6.0 if n_cards >= 4 else 8.0
+	var total: float = cw * float(n_cards) + gap * float(n_cards - 1)
 	var x0: float = round(cx - total * 0.5)
 	var y0: float = 60.0
-	var kinds := ["bramble", "ember", "tide"]
-	for i in range(3):
-		var kind: String = kinds[i]
+	for i in range(n_cards):
+		var kind: String = str(kinds[i])
 		var hd: Dictionary = Data.HEROES[kind]
 		var x: float = x0 + float(i) * (cw + gap)
 		var r := Rect2(x, y0, cw, chh)
-		var is_sel: bool = kind == "bramble"
+		var is_sel: bool = kind == str(game.selected_hero)
 		draw_rect(r.grow(2.0), Data.UI_BORDER_DARK, true)
 		draw_rect(r.grow(1.0), Data.GOLD if is_sel else Data.UI_BORDER, true)
 		draw_rect(r, Data.UI_BG, true)
