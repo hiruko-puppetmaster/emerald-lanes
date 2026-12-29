@@ -5,8 +5,14 @@ const Data = preload("res://scripts/data.gd")
 const Art = preload("res://scripts/art.gd")
 const Hud = preload("res://scripts/hud.gd")
 const Render = preload("res://scripts/render.gd")
+const CRT_SHADER = preload("res://shaders/crt.gdshader")
 
 enum State { MENU, PLAYING, PAUSED, ENDED }
+
+# Canvas layers: world (0) -> CRT overlay (10) -> HUD/menus (20). Keeping the
+# HUD above the CRT pass leaves small text crisp and untouched by scanlines.
+const CRT_LAYER := 10
+const HUD_LAYER := 20
 
 const STRUCT_BODY_R := 15.0
 const AIM_RANGE := 56.0
@@ -41,6 +47,9 @@ var route_red: Array = []
 
 # nodes
 var cam: Camera2D = null
+var crt_layer: CanvasLayer = null
+var crt_rect: ColorRect = null
+var crt_mat: ShaderMaterial = null
 var hud_layer: CanvasLayer = null
 var hud: Control = null
 
@@ -95,8 +104,20 @@ func _ready() -> void:
 	cam.position = cam_pos
 	cam.position_smoothing_enabled = false
 	cam.ignore_rotation = true
+	crt_layer = CanvasLayer.new()
+	crt_layer.name = "CrtLayer"
+	crt_layer.layer = CRT_LAYER
+	add_child(crt_layer)
+	crt_mat = ShaderMaterial.new()
+	crt_mat.shader = CRT_SHADER
+	crt_rect = ColorRect.new()
+	crt_rect.name = "CrtOverlay"
+	crt_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crt_rect.material = crt_mat
+	crt_layer.add_child(crt_rect)
 	hud_layer = CanvasLayer.new()
 	hud_layer.name = "HudLayer"
+	hud_layer.layer = HUD_LAYER
 	add_child(hud_layer)
 	hud = Hud.new()
 	hud.name = "Hud"
@@ -112,9 +133,15 @@ func _ready() -> void:
 
 
 func _on_viewport_resized() -> void:
+	var vp: Vector2 = _vp()
+	if crt_rect != null:
+		crt_rect.position = Vector2.ZERO
+		crt_rect.size = vp
+	if crt_mat != null:
+		crt_mat.set_shader_parameter("virtual_height", vp.y)
 	if hud != null:
 		hud.position = Vector2.ZERO
-		hud.size = _vp()
+		hud.size = vp
 
 
 func _vp() -> Vector2:

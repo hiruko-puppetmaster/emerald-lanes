@@ -12,6 +12,13 @@ GBA-style palette, original heroes, original sprites, zero third-party assets, z
 - **480×270 viewport with `expand` aspect** — on a 20:9 phone the logical viewport becomes 600×270 and reveals more
   of the lane instead of letterboxing; 16:9, 20:9 and tablets all render without black bars. Nearest-neighbour
   filtering, pixel-snapped camera and sprites.
+- **Subtle CRT look by default** — `shaders/crt.gdshader` is a single lightweight `canvas_item` pass that reads the
+  screen texture once with nearest filtering and adds faint scanlines plus a gentle edge vignette. The overlay sits
+  on `CanvasLayer` 10 (above the world, below the HUD on layer 20) and ignores mouse input, so the joystick, skill
+  buttons, HP/KDA readouts and menu text stay crisp and fully usable. Scanlines are locked to the logical viewport
+  height (270 rows at 16:9/20:9, 360 on 4:3) instead of physical device pixels, fade out below 2 physical pixels per
+  row to avoid aliasing in small desktop windows, and use no barrel curvature, no chromatic aberration and no
+  per-frame `TIME` animation, so they never shimmer while the camera scrolls.
 - **Complete 1-lane match loop** — minion waves (melee / caster / siege) every 30 s from 0:10 with mid-lane arrival
   in ~16 s and a late-game speed ramp that boosts at 12:00, **three towers per team** with outer → middle → inner →
   core vulnerability, hero levels 1–9, gold bounties, KDA tracking, respawn timers, fountain healing, out-of-combat
@@ -216,9 +223,12 @@ scripts/
   art.gd                 5x7 bitmap pixel font, panels, bars, texture cache (textures cached at runtime)
   art_data.gd            Generated base64 PNG atlas (do not edit by hand; rebuilt by tools/build_assets.py)
 icon*.png                Launcher icons (192x192 legacy, 432x432 adaptive foreground/background)
+shaders/
+  crt.gdshader           Default subtle CRT pass: nearest screen-texture read, viewport-locked scanlines, gentle vignette
 tests/
   smoke.gd               Headless test: bots play a full 3v3 match + invariant checks (exit code 0/1)
   controls.gd            Headless test: human controls, HUD layout, manual attack, assisted aim, cancel paths
+  crt.gd                 Headless test: CRT layer order, input-transparent overlay, shader wiring, virtual-height lock
   waves.gd               Headless test: 30 s wave cadence from 0:10, mid arrival, late-game speed and 12:00 boost
   towers.gd              Headless test: 3-tower layout/symmetry, vulnerability chain, minion route clearance, 18 s travel
   roles.gd               Headless test: six-role range table, hero role mapping, basic reach enforcement, enhanced anchors
@@ -335,6 +345,20 @@ right-click, `Space`, key release after cancel); hold-`1/2/3` plus mouse aiming;
 (second finger attacking while moving); and the pause overlay buttons. Prints
 `CONTROLS RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
 
+### Headless CRT tests
+
+```bash
+godot --headless --path . --script res://tests/crt.gd
+```
+
+Checks the default CRT overlay wiring: a `ColorRect` on `CanvasLayer` 10 above the world layer and below the HUD
+layer 20, `mouse_filter = MOUSE_FILTER_IGNORE` so it never blocks touch or mouse controls, a `ShaderMaterial` using
+`shaders/crt.gdshader` (a `canvas_item` shader with a single nearest screen-texture fetch, `virtual_height`
+scanlines and no `TIME` flicker). It resizes the window through 16:9, 20:9 and 4:3 to confirm the overlay always
+fills the logical viewport and the `virtual_height` uniform follows the logical viewport height (270 → 270 → 360),
+keeping scanlines locked to the virtual art grid instead of physical device pixels. Prints
+`CRT RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
+
 ### Screenshot harness
 
 `tests/shot.tscn` drives the real renderer, so it needs a display (or Xvfb + Mesa llvmpipe on a headless box):
@@ -347,7 +371,8 @@ xvfb-run -a -s "-screen 0 1200x540x24" \
 ```
 
 Use `1200 540` to emulate a 20:9 phone (logical viewport 600×270). Scenarios use the same deterministic stepping as
-the smoke test, so screenshots are reproducible.
+the smoke test, so screenshots are reproducible. Captures include the default CRT overlay over the world; HUD and
+menu pixels on layer 20 are rendered above it and stay untouched.
 
 ## Android build (GitHub Actions)
 
