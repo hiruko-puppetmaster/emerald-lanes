@@ -164,7 +164,7 @@ func _test_menu_camera() -> void:
 	g.menu_t = 1.0
 	g._update_camera(0.1)
 	_check(_near(float(g.shake), 0.0), "menu keeps camera shake at zero")
-	_check(g.cam.position == g.cam_pos.round(), "menu camera sits on its rounded target")
+	_check(g.cam.position.distance_to(g.cam_pos) < 0.01, "menu camera sits smoothly on its target")
 
 
 func _test_play_camera() -> void:
@@ -226,7 +226,7 @@ func _test_play_camera() -> void:
 	_check(g.cam.position.distance_to(g.cam_pos.round()) >= 1.0, "combat shake still offsets the camera")
 	for i in range(20):
 		g._update_camera(DT)
-	_check(_near(float(g.shake), 0.0) and g.cam.position == g.cam_pos.round(), "combat shake decays and the camera settles")
+	_check(_near(float(g.shake), 0.0) and g.cam.position.distance_to(g.cam_pos) < 0.01, "combat shake decays and the camera settles")
 
 
 # ===========================================================================
@@ -269,21 +269,10 @@ func _test_walkability() -> void:
 		var hw: float = D.river_half_width(s)
 		_check(absf(hw - D.RIVER_HALF) <= 3.05, "river base half width around s=%.0f is ~62" % s)
 		for r in [7.0, 8.0]:
-			var block_r: float = hw + 5.0 + r * 0.5
-			_check(not g._is_walkable(D.river_point(s, kc), r), "river centre blocked at s=%.0f r=%.0f" % [s, r])
-			for side in [-1.0, 1.0]:
-				_check(not g._is_walkable(D.river_point(s, kc + side * (block_r - 0.3)), r), "river bank blocked at s=%.0f side=%+.0f r=%.0f" % [s, side, r])
-				_check(g._is_walkable(D.river_point(s, kc + side * (block_r + 0.6)), r), "just past the river bank walkable at s=%.0f side=%+.0f r=%.0f" % [s, side, r])
-	# boss pools are water: both (770,770) and (1438,1438) are blocked, with the
-	# pack's oval extent rx 157 / ry 124
+			_check(g._is_walkable(D.river_point(s, kc), r), "shallow river centre is walkable at s=%.0f r=%.0f" % [s, r])
 	for pit in D.RIVER_POOLS:
 		for r in [7.0, 8.0]:
-			_check(not g._is_walkable(pit, r), "boss pool centre %s is blocked" % str(pit))
-			_check(not g._is_walkable(pit + Vector2(110.0, 0.0), r), "boss pool interior east of %s is blocked" % str(pit))
-			_check(not g._is_walkable(pit + Vector2(0.0, -90.0), r), "boss pool interior north of %s is blocked" % str(pit))
-			var out_x: float = 157.0 + 5.0 + r * 0.5 + 2.0
-			_check(g._is_walkable(pit + Vector2(out_x, 0.0), r), "just east of boss pool %s is walkable (r=%.0f)" % [str(pit), r])
-			_check(g._is_walkable(pit + Vector2(-out_x, 0.0), r), "just west of boss pool %s is walkable (r=%.0f)" % [str(pit), r])
+			_check(g._is_walkable(pit, r), "boss pool centre %s is walkable" % str(pit))
 	# three stone bridges at s = 350 (top-left corner), 1104 (mid), 1858 (bottom-right corner)
 	_check(D.BRIDGES.size() == 3, "three stone bridges defined")
 	var want_s := [350.0, 1104.0, 1858.0]
@@ -310,7 +299,7 @@ func _test_walkability() -> void:
 			# beyond the short ends of the bridge the river blocks again
 			_check(D.on_bridge(D.river_point(bs + 30.0, kc), r), "bridge %d is still on the deck at s+30 r=%.0f" % [i, r])
 			_check(not D.on_bridge(D.river_point(bs + 40.0, kc), r), "bridge %d ends past s+36/37 for r=%.0f" % [i, r])
-			_check(not g._is_walkable(D.river_point(bs + 46.0, kc), r), "just beyond bridge %d's short end is river-blocked r=%.0f" % [i, r])
+			_check(g._is_walkable(D.river_point(bs + 46.0, kc), r), "shallow river past bridge %d is walkable r=%.0f" % [i, r])
 	# the bridge ends are dry land at the map's corner arcs for both teams
 	_check(g._is_walkable(D.river_point(350.0, 0.0), 8.0), "top-left corner bridge spans the arc crossing")
 	_check(g._is_walkable(D.river_point(1858.0, 0.0), 8.0), "bottom-right corner bridge spans the arc crossing")

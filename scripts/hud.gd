@@ -200,8 +200,6 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 	if p == null:
 		return
 	_draw_minimap(l)
-	_draw_hero_card(l, p, live)
-	_draw_level_strip(l, p, live)
 	_draw_score(l)
 	_draw_info(l, p, live)
 	if live:
@@ -819,11 +817,11 @@ func _draw_cancel(vp: Vector2, l: Dictionary, p, live: bool) -> void:
 		for i in range(4):
 			var a0: float = game.menu_t * 2.4 + float(i) * PI * 0.5
 			draw_arc(c, rr + 7.0, a0, a0 + 0.9, 8, ColOr(Data.GOLD, 0.9), 2.0)
-	_icon_misc(2, c, 24.0, Color(1.0, 1.0, 0.88, 1.0) if hover else Color(1.0, 1.0, 1.0, 1.0))
-	# CANCEL label pill above the button (keeps the bottom-right corner clear)
+	_icon_misc(2, c, 18.0, Color(1.0, 1.0, 0.88, 1.0) if hover else Color(1.0, 1.0, 1.0, 1.0))
+	# CANCEL label pill below the top-right cancel button so it stays inside the viewport
 	var label: String = "CANCEL"
 	var tw: float = float(Art.text_width(label, 1))
-	var ly: float = c.y - rr - 10.5
+	var ly: float = c.y + rr + 9.0
 	if hover:
 		_pill(Vector2(c.x, ly), tw + 14.0, 12.0, Color(1.0, 0.86, 0.34, 0.98), Color(1.0, 0.96, 0.74, 0.95))
 		Art.text(self, label, Vector2(round(c.x), round(ly - 3.5)), Color(0.14, 0.09, 0.03, 1.0), 1, 1, false)
@@ -838,11 +836,11 @@ func _draw_cancel_feedback(l: Dictionary) -> void:
 		return
 	var k: float = clampf(cf / 0.3, 0.0, 1.0)
 	var c: Vector2 = l.cancel
-	_ring(c, 22.0 + (1.0 - k) * 12.0, 2.2, ColOr(Data.GOLD, 0.55 * k), 26)
+	_ring(c, float(l.cancel_r) + (1.0 - k) * 10.0, 2.0, ColOr(Data.GOLD, 0.55 * k), 24)
 	if game.aim_skill < 0:
 		var txt: String = "CANCELLED"
 		var tw: float = float(Art.text_width(txt, 1))
-		var ly: float = c.y - 32.5
+		var ly: float = c.y + float(l.cancel_r) + 9.0
 		_pill(Vector2(c.x, ly), tw + 16.0, 13.0, Color(0.05, 0.075, 0.125, 0.86 * k), ColOr(Data.GOLD, 0.75 * k))
 		Art.text(self, txt, Vector2(round(c.x), round(ly - 3.5)), ColOr(Data.GOLD, k), 1, 1, true)
 

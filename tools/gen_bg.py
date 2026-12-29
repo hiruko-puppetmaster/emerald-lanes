@@ -961,7 +961,7 @@ def draw_jungle_walls(img):
         # Mid-left jungle wall flanking blue side mid & camp
         (780.0, 1140.0, 825.0, 1210.0),
         # Lower-left jungle divider above bottom lane
-        (720.0, 1525.0, 795.0, 1560.0),
+        (805.0, 1575.0, 880.0, 1610.0),
         (1060.0, 1690.0, 1155.0, 1665.0),
         # Outer flank ruin pillar wall near blue base jungle mouth
         (470.0, 1515.0, 520.0, 1475.0),

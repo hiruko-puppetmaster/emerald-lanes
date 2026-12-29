@@ -194,8 +194,8 @@ const JUNGLE_WALLS := [
 	[Vector2(1648.0, 1213.0), Vector2(1558.0, 1188.0), 8.0],
 	[Vector2(780.0, 1140.0), Vector2(825.0, 1210.0), 8.0],
 	[Vector2(1428.0, 1068.0), Vector2(1383.0, 998.0), 8.0],
-	[Vector2(720.0, 1525.0), Vector2(795.0, 1560.0), 8.0],
-	[Vector2(1488.0, 683.0), Vector2(1413.0, 648.0), 8.0],
+	[Vector2(805.0, 1575.0), Vector2(880.0, 1610.0), 8.0],
+	[Vector2(1403.0, 633.0), Vector2(1328.0, 598.0), 8.0],
 	[Vector2(1060.0, 1690.0), Vector2(1155.0, 1665.0), 8.0],
 	[Vector2(1148.0, 518.0), Vector2(1053.0, 543.0), 8.0],
 	[Vector2(470.0, 1515.0), Vector2(520.0, 1475.0), 8.0],
@@ -245,8 +245,12 @@ static func in_bush(p: Vector2) -> int:
 	for i in range(BUSHES.size()):
 		var b: Array = BUSHES[i]
 		var c: Vector2 = b[0]
-		var nx: float = (p.x - c.x) / float(b[1])
-		var ny: float = (p.y - c.y) / float(b[2])
+		var rx: float = float(b[1])
+		var ry: float = float(b[2])
+		if absf(p.x - c.x) > rx or absf(p.y - c.y) > ry:
+			continue
+		var nx: float = (p.x - c.x) / rx
+		var ny: float = (p.y - c.y) / ry
 		if nx * nx + ny * ny <= 1.0:
 			return i
 	return -1
@@ -672,8 +676,8 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"up_off": Vector2(14.5, -14.5),
 		"up_r": 9.0,
 		"up_vis": 7.0,
-		"cancel": Vector2(w - 48.0, 76.0),
-		"cancel_r": 22.0,
+		"cancel": Vector2(w - 130.0, 44.0),
+		"cancel_r": 16.0,
 		"bottom_cx": w * 0.5 - 16.0,
 		"start": Rect2(w * 0.5 - 64.0, h * 0.645, 128.0, 28.0),
 		"resume": Rect2(w * 0.5 - 58.0, h * 0.5 + 4.0, 116.0, 24.0),

@@ -260,15 +260,19 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 		pc.a = (0.58 + 0.20 * sin(float(g.time) * 5.0)) * alpha
 		_draw_ring_px(ci, h.pos, 14.5, 1.5, pc, 18)
 	var frame := 0
-	if h.attack_anim_t > 0.0 or h.cast_anim_t > 0.0:
-		frame = 1
+	var lunge := Vector2.ZERO
+	var is_acting: bool = h.attack_anim_t > 0.0 or h.cast_anim_t > 0.0
+	if is_acting:
+		frame = 2
+		var ak: float = clampf(maxf(float(h.attack_anim_t) / 0.18, float(h.cast_anim_t) / 0.28), 0.0, 1.0)
+		lunge = h.facing * (sin(ak * PI) * 5.0)
 	elif h.moving and int(h.anim_t * 8.5) % 2 == 1:
 		frame = 1
 	var bob: float = -1.0 if (h.moving and frame == 1) else 0.0
 	var tex := Art.tex("heroes")
 	var src := Rect2(float(frame) * 48.0, float(row) * 48.0, 48.0, 48.0)
 	var sz := 48.0
-	var pos := Vector2(round(h.pos.x - sz * 0.5), round(h.pos.y - 43.0 + bob))
+	var pos := Vector2(h.pos.x - sz * 0.5 + lunge.x, h.pos.y - 43.0 + bob + lunge.y)
 	if h.slow_t > 0.0:
 		var fc := Color(0.55, 0.82, 1.0, 0.55)
 		_draw_ring_px(ci, h.pos, 13.0, 1.5, fc, 14)
@@ -277,7 +281,7 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	var mod := Color(1.0, 1.0, 1.0, alpha)
 	ci.draw_texture_rect_region(tex, _flip_rect(pos, sz, sz, int(h.face_sign)), src, mod)
 	if h.hit_flash_t > 0.0:
-		var m := Color(2.6, 2.6, 2.6, 0.85 * alpha)
+		var m := Color(1.45, 1.45, 1.45, 0.85 * alpha)
 		ci.draw_texture_rect_region(tex, _flip_rect(pos, sz, sz, int(h.face_sign)), src, m)
 
 

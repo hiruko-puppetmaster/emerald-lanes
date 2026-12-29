@@ -108,7 +108,7 @@ def _draw_face(img, cx, cy, eye_col, eye_hi=None, serious=False):
 # ----------------------------------------------------------------------------
 # 0. BRAMBLE — Leaf Archer (Marksman)
 # ----------------------------------------------------------------------------
-def draw_bramble(stride=0):
+def draw_bramble(stride=0, attack=False):
     img = Img(48, 48)
     dy = -1 if stride else 0
     g_d = hexc("#1a5c3c")
@@ -148,15 +148,25 @@ def draw_bramble(stride=0):
     img.rect(15, 11 + dy, 3, 9, g_d)
     img.rect(29, 11 + dy, 2, 7, g_m)
 
-    # Recurve bow held forward on the right
-    bx = 34 + stride
-    _line(img, bx - 3, 14 + dy, bx + 2, 24 + dy, 2.2, wood)
-    _line(img, bx + 2, 24 + dy, bx - 3, 34 + dy, 2.2, wood)
-    _line(img, bx - 2, 15 + dy, bx + 1, 24 + dy, 1.0, wood_l)
-    _line(img, bx - 3, 15 + dy, bx - 3, 33 + dy, 0.8, hexc("#e8f0d8"))
-    # Arrow nocked
-    _line(img, 24, 24 + dy, bx + 6, 24 + dy, 1.2, wood_l)
-    _poly(img, [(bx + 4, 22 + dy), (bx + 9, 24 + dy), (bx + 4, 26 + dy)], g_h)
+    # Recurve bow held forward on the right (drawn & loosing glowing arrow on attack)
+    bx = (37 if attack else 34 + stride)
+    if attack:
+        _line(img, bx - 4, 13 + dy, bx + 3, 23 + dy, 2.4, wood)
+        _line(img, bx + 3, 23 + dy, bx - 4, 34 + dy, 2.4, wood)
+        _line(img, bx - 3, 14 + dy, bx + 2, 23 + dy, 1.0, wood_l)
+        # Pulled bowstring + glowing emerald release streak
+        _line(img, bx - 4, 14 + dy, bx - 9, 23 + dy, 0.9, hexc("#e8f0d8"))
+        _line(img, bx - 9, 23 + dy, bx - 4, 33 + dy, 0.9, hexc("#e8f0d8"))
+        _line(img, bx - 8, 23 + dy, 46, 23 + dy, 1.8, g_h)
+        _line(img, bx + 2, 23 + dy, 46, 23 + dy, 1.0, WHITE)
+        _poly(img, [(41, 20 + dy), (47, 23 + dy), (41, 26 + dy)], g_h)
+    else:
+        _line(img, bx - 3, 14 + dy, bx + 2, 24 + dy, 2.2, wood)
+        _line(img, bx + 2, 24 + dy, bx - 3, 34 + dy, 2.2, wood)
+        _line(img, bx - 2, 15 + dy, bx + 1, 24 + dy, 1.0, wood_l)
+        _line(img, bx - 3, 15 + dy, bx - 3, 33 + dy, 0.8, hexc("#e8f0d8"))
+        _line(img, 24, 24 + dy, bx + 6, 24 + dy, 1.2, wood_l)
+        _poly(img, [(bx + 4, 22 + dy), (bx + 9, 24 + dy), (bx + 4, 26 + dy)], g_h)
 
     return outline(img, OUT)
 
@@ -164,7 +174,7 @@ def draw_bramble(stride=0):
 # ----------------------------------------------------------------------------
 # 1. EMBER — Flame Brawler (Fighter)
 # ----------------------------------------------------------------------------
-def draw_ember(stride=0):
+def draw_ember(stride=0, attack=False):
     img = Img(48, 48)
     dy = -1 if stride else 0
     f_d = hexc("#8a1e28")
@@ -194,14 +204,24 @@ def draw_ember(stride=0):
     _poly(img, [(17, 11 + dy), (20, 6 + dy), (23, 9 + dy), (26, 5 + dy), (29, 11 + dy)], f_l)
     _poly(img, [(21, 10 + dy), (23, 6 + dy), (25, 10 + dy)], f_h)
 
-    # Fiery brawler gauntlets
-    gx_l = 12 - stride
-    gx_r = 33 + stride * 2
-    _disc(img, gx_l, 28 + dy, 4.2, f_m)
-    _disc(img, gx_l, 27 + dy, 2.4, f_l)
-    _disc(img, gx_r, 26 + dy, 5.0, f_m)
-    _disc(img, gx_r + 1, 25 + dy, 3.2, f_l)
-    _disc(img, gx_r + 2, 24 + dy, 1.6, f_h)
+    # Fiery brawler gauntlets (heavy forward flame punch + arc on attack)
+    if attack:
+        _disc(img, 14, 28 + dy, 3.8, f_m)
+        _disc(img, 14, 27 + dy, 2.0, f_l)
+        _line(img, 26, 24 + dy, 40, 22 + dy, 4.2, f_m)
+        _disc(img, 40, 22 + dy, 6.2, f_m)
+        _disc(img, 41, 21 + dy, 4.2, f_l)
+        _disc(img, 42, 20 + dy, 2.2, f_h)
+        _line(img, 36, 13 + dy, 45, 22 + dy, 1.6, f_h)
+        _line(img, 45, 22 + dy, 37, 31 + dy, 1.6, f_l)
+    else:
+        gx_l = 12 - stride
+        gx_r = 33 + stride * 2
+        _disc(img, gx_l, 28 + dy, 4.2, f_m)
+        _disc(img, gx_l, 27 + dy, 2.4, f_l)
+        _disc(img, gx_r, 26 + dy, 5.0, f_m)
+        _disc(img, gx_r + 1, 25 + dy, 3.2, f_l)
+        _disc(img, gx_r + 2, 24 + dy, 1.6, f_h)
 
     return outline(img, OUT)
 
@@ -209,7 +229,7 @@ def draw_ember(stride=0):
 # ----------------------------------------------------------------------------
 # 2. TIDE — Tide Mage (Mage)
 # ----------------------------------------------------------------------------
-def draw_tide(stride=0):
+def draw_tide(stride=0, attack=False):
     img = Img(48, 48)
     dy = -1 if stride else 0
     b_d = hexc("#1b427a")
@@ -236,12 +256,20 @@ def draw_tide(stride=0):
     _disc(img, 23.0, 9.5 + dy, 2.0, b_h)
     img.rect(15, 11 + dy, 3, 9, b_d)
 
-    # Hydro staff with glowing orb on the right
-    sx = 34 + stride
-    _line(img, sx, 13 + dy, sx - 2, 40 + dy, 2.2, hexc("#6e4a2e"))
-    _disc(img, sx, 12 + dy, 4.4, b_l)
-    _disc(img, sx - 0.5, 11 + dy, 2.6, b_h)
-    img.set(sx - 1, 10 + dy, WHITE)
+    # Hydro staff with glowing orb (thrust forward with bright surge on attack)
+    if attack:
+        _line(img, 24, 30 + dy, 41, 17 + dy, 2.4, hexc("#6e4a2e"))
+        _disc(img, 41, 16 + dy, 5.6, b_l)
+        _disc(img, 41, 15 + dy, 3.6, b_h)
+        _disc(img, 41, 14 + dy, 1.8, WHITE)
+        _line(img, 38, 9 + dy, 46, 16 + dy, 1.4, b_h)
+        _line(img, 46, 16 + dy, 39, 23 + dy, 1.4, b_l)
+    else:
+        sx = 34 + stride
+        _line(img, sx, 13 + dy, sx - 2, 40 + dy, 2.2, hexc("#6e4a2e"))
+        _disc(img, sx, 12 + dy, 4.4, b_l)
+        _disc(img, sx - 0.5, 11 + dy, 2.6, b_h)
+        img.set(sx - 1, 10 + dy, WHITE)
 
     return outline(img, OUT)
 
@@ -249,7 +277,7 @@ def draw_tide(stride=0):
 # ----------------------------------------------------------------------------
 # 3. VALEN — The Crimson Spear (Assassin / Fighter) — modeled after 128401.jpg
 # ----------------------------------------------------------------------------
-def draw_valen(stride=0):
+def draw_valen(stride=0, attack=False):
     img = Img(48, 48)
     dy = -1 if stride else 0
     hair_d = hexc("#9cb0c8")
@@ -309,27 +337,39 @@ def draw_valen(stride=0):
     img.set(23, 6 + dy, hair_h)
     img.set(28, 8 + dy, hair_h)
 
-    # Long Crimson-Gemmed Spear held diagonally forward (thrusts forward on stride=1)
-    sx0 = 10 + stride * 2
-    sy0 = 33 + dy
-    sx1 = 38 + stride * 3
-    sy1 = 23 + dy
-    _line(img, sx0, sy0, sx1, sy1, 2.0, hexc("#5a3b28"))
-    _line(img, sx0 + 2, sy0 - 1, sx1 - 2, sy1 + 1, 0.9, hexc("#8e6242"))
-    # Ornate gold collar & cyan diamond gem at spearhead base
-    gx, gy = sx1 - 2, sy1 + 1
-    _disc(img, gx, gy, 2.6, gold)
-    _disc(img, gx + 1, gy, 1.5, cyan_g)
-    # Sharp silver spear blade pointing right-up
-    _poly(img, [
-        (sx1 - 1, sy1 - 3),
-        (min(46, sx1 + 8), sy1 - 2),
-        (sx1 + 1, sy1 + 3),
-    ], steel_l)
-    _line(img, sx1, sy1, min(46, sx1 + 7), sy1 - 2, 1.0, WHITE)
-    # Steel gauntleted hand gripping the shaft
-    _disc(img, 26 + stride, 27 + dy, 2.5, steel_m)
-    _disc(img, 20 + stride, 29 + dy, 2.2, leather)
+    # Long Crimson-Gemmed Spear (full horizontal lunge thrust + cyan-silver flash on attack)
+    if attack:
+        sx0, sy0 = 16, 26 + dy
+        sx1, sy1 = 41, 22 + dy
+        _line(img, sx0, sy0, sx1, sy1, 2.2, hexc("#5a3b28"))
+        _line(img, sx0 + 2, sy0 - 1, sx1 - 2, sy1 + 1, 1.0, hexc("#8e6242"))
+        _disc(img, sx1 - 2, sy1, 2.6, gold)
+        _disc(img, sx1 - 1, sy1, 1.6, cyan_g)
+        _poly(img, [(sx1 - 1, sy1 - 3), (47, sy1 - 1), (sx1, sy1 + 3)], steel_l)
+        _line(img, sx1, sy1, 47, sy1 - 1, 1.4, WHITE)
+        # Cyan speed-slash gleam along spear thrust
+        _line(img, 34, sy1 - 6, 46, sy1 - 1, 1.4, cyan_g)
+        _line(img, 35, sy1 + 5, 46, sy1, 1.2, hexc("#c8f8ff"))
+        _disc(img, 30, 24 + dy, 2.5, steel_m)
+        _disc(img, 22, 26 + dy, 2.2, leather)
+    else:
+        sx0 = 10 + stride * 2
+        sy0 = 33 + dy
+        sx1 = 38 + stride * 3
+        sy1 = 23 + dy
+        _line(img, sx0, sy0, sx1, sy1, 2.0, hexc("#5a3b28"))
+        _line(img, sx0 + 2, sy0 - 1, sx1 - 2, sy1 + 1, 0.9, hexc("#8e6242"))
+        gx, gy = sx1 - 2, sy1 + 1
+        _disc(img, gx, gy, 2.6, gold)
+        _disc(img, gx + 1, gy, 1.5, cyan_g)
+        _poly(img, [
+            (sx1 - 1, sy1 - 3),
+            (min(46, sx1 + 8), sy1 - 2),
+            (sx1 + 1, sy1 + 3),
+        ], steel_l)
+        _line(img, sx1, sy1, min(46, sx1 + 7), sy1 - 2, 1.0, WHITE)
+        _disc(img, 26 + stride, 27 + dy, 2.5, steel_m)
+        _disc(img, 20 + stride, 29 + dy, 2.2, leather)
 
     return outline(img, OUT)
 
@@ -343,14 +383,16 @@ HERO_BUILDERS = [
 
 
 def build_heroes_sheet():
-    sheet = Img(96, 48 * len(HERO_BUILDERS))
+    sheet = Img(144, 48 * len(HERO_BUILDERS))
     out = {}
     for row, (name, fn) in enumerate(HERO_BUILDERS):
-        a = fn(0)
-        b = fn(1)
+        a = fn(0, False)
+        b = fn(1, False)
+        c = fn(1, True)
         sheet.blit(a, 0, row * 48)
         sheet.blit(b, 48, row * 48)
-        out[name] = (a, b)
+        sheet.blit(c, 96, row * 48)
+        out[name] = (a, b, c)
     return sheet, out
 
 

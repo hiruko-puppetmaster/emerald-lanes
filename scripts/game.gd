@@ -236,10 +236,6 @@ func _is_walkable(p: Vector2, r: float) -> bool:
 		return false
 	if p.y < Data.WALK_Y_MIN + r or p.y > Data.WALK_Y_MAX - r:
 		return false
-	if Data.on_bridge(p, r):
-		return true
-	if Data.river_water_at(p, r):
-		return false
 	return not Data.in_jungle_wall(p, r)
 
 
@@ -452,6 +448,7 @@ func _update_match(dt: float) -> void:
 	_update_vulnerability()
 	_update_structures(dt)
 	_update_heroes(dt)
+	_update_bush_visibility()
 	_update_minions(dt)
 	_update_zones(dt)
 	_update_projectiles(dt)
@@ -565,9 +562,6 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 						_cancel_aim()
 				return
 			if _hit_cancel(l, pos):
-				return
-			if (l.auto as Rect2).grow(2.0).has_point(pos):
-				_toggle_auto_level()
 				return
 			if pos.distance_to(l.helmet) <= float(l.helmet_r) + 4.0:
 				_toggle_attack_pref(1)
@@ -758,17 +752,25 @@ func _pick_assist_target(k: int):
 	# net to the extended acquisition ring so holding a skill still locks on.
 	for pass_i in range(2):
 		var lim: float = eff if pass_i == 0 else ext
-		var best = null
-		var best_score: float = 1e9
+		# Heroes take priority and use Lowest HP Percentage (tie-break by distance)
+		var best_hero = null
+		var best_pct: float = 2.0
+		var best_hd: float = 1e9
 		for h in heroes:
 			if h.team == player.team or not h.alive or not is_hero_visible_to(h, int(player.team)):
 				continue
 			var dh: float = h.pos.distance_to(player.pos)
 			if dh <= lim:
-				var sh: float = dh - 26.0
-				if sh < best_score:
-					best = h
-					best_score = sh
+				var pct: float = clampf(float(h.hp) / maxf(1.0, float(h.max_hp)), 0.0, 1.0)
+				if pct < best_pct - 0.0001 or (absf(pct - best_pct) <= 0.0001 and dh < best_hd):
+					best_hero = h
+					best_pct = pct
+					best_hd = dh
+		if best_hero != null:
+			return best_hero
+		# No enemy hero in range: fall back to nearest minion (not HP%-based)
+		var best = null
+		var best_score: float = 1e9
 		for m in minions:
 			if m.team == player.team or not m.alive:
 				continue
@@ -1052,17 +1054,17 @@ func _update_camera(dt: float) -> void:
 	if state == State.MENU:
 		cam_pos = target
 		shake = 0.0
-		cam.position = cam_pos.round()
+		cam.position = cam_pos
 		return
-	var k: float = 1.0 - exp(-dt * 7.0)
+	var k: float = 1.0 - exp(-dt * 12.0)
 	cam_pos = cam_pos.lerp(target, k)
 	if shake > 0.0:
 		shake = maxf(0.0, shake - dt * 18.0)
 	if (state == State.PLAYING or state == State.ENDED) and shake > 0.5:
 		var so: Vector2 = Vector2(sin(time * 83.0), cos(time * 71.0)) * shake
-		cam.position = cam_pos.round() + so.round()
+		cam.position = cam_pos + so
 	else:
-		cam.position = cam_pos.round()
+		cam.position = cam_pos
 
 
 func _update_vulnerability() -> void:
@@ -1249,16 +1251,64 @@ func _move_entity(e, disp: Vector2) -> void:
 	var np: Vector2 = old + disp
 	np.x = clampf(np.x, Data.WALK_X_MIN + r, Data.WALK_X_MAX - r)
 	np.y = clampf(np.y, Data.WALK_Y_MIN + r, Data.WALK_Y_MAX - r)
-	if _is_walkable(np, float(e.radius)):
+	if e.get("cls", "") == "minion":
+		e.pos = np
+		return
+	if _is_walkable(np, r):
 		e.pos = np
 		return
 	var nx := Vector2(np.x, old.y)
-	if _is_walkable(nx, float(e.radius)):
+	if _is_walkable(nx, r):
 		e.pos = nx
 		return
 	var ny := Vector2(old.x, np.y)
-	if _is_walkable(ny, float(e.radius)):
+	if _is_walkable(ny, r):
 		e.pos = ny
+
+
+func _update_bush_visibility() -> void:
+	for h in heroes:
+		if not h.alive:
+			h.visible_to_enemy = false
+			continue
+		var b_idx: int = int(h.get("in_bush", -1))
+		if b_idx < 0 or float(h.get("bush_reveal_t", 0.0)) > 0.0:
+			h.visible_to_enemy = true
+			continue
+		var vis := false
+		var viewer_team: int = 1 - int(h.team)
+		for eh in heroes:
+			if not eh.alive or int(eh.team) != viewer_team:
+				continue
+			if int(eh.get("in_bush", -1)) == b_idx or eh.pos.distance_squared_to(h.pos) <= 2704.0:
+				vis = true
+				break
+		if not vis:
+			var b_arr: Array = Data.BUSHES[b_idx]
+			var bc: Vector2 = b_arr[0]
+			var brx: float = float(b_arr[1])
+			var bry: float = float(b_arr[2])
+			for em in minions:
+				if not em.alive or int(em.team) != viewer_team:
+					continue
+				if em.pos.distance_squared_to(h.pos) <= 2704.0:
+					vis = true
+					break
+				if absf(em.pos.x - bc.x) <= brx and absf(em.pos.y - bc.y) <= bry:
+					var dx: float = (em.pos.x - bc.x) / brx
+					var dy: float = (em.pos.y - bc.y) / bry
+					if dx * dx + dy * dy <= 1.0:
+						vis = true
+						break
+		if not vis:
+			for s in structures:
+				if not s.alive or int(s.team) != viewer_team:
+					continue
+				var sr: float = float(s.range)
+				if s.pos.distance_squared_to(h.pos) <= sr * sr:
+					vis = true
+					break
+		h.visible_to_enemy = vis
 
 
 func is_hero_visible_to(h, viewer_team: int) -> bool:
@@ -1266,27 +1316,11 @@ func is_hero_visible_to(h, viewer_team: int) -> bool:
 		return false
 	if int(h.team) == viewer_team:
 		return true
-	var b_idx: int = int(h.get("in_bush", -1))
-	if b_idx < 0:
+	if int(h.get("in_bush", -1)) < 0:
 		return true
 	if float(h.get("bush_reveal_t", 0.0)) > 0.0:
 		return true
-	for eh in heroes:
-		if not eh.alive or int(eh.team) != viewer_team:
-			continue
-		if int(eh.get("in_bush", -1)) == b_idx or eh.pos.distance_to(h.pos) <= 52.0:
-			return true
-	for em in minions:
-		if not em.alive or int(em.team) != viewer_team:
-			continue
-		if Data.in_bush(em.pos) == b_idx or em.pos.distance_to(h.pos) <= 52.0:
-			return true
-	for s in structures:
-		if not s.alive or int(s.team) != viewer_team:
-			continue
-		if s.pos.distance_to(h.pos) <= float(s.range):
-			return true
-	return false
+	return bool(h.get("visible_to_enemy", true))
 
 
 func _apply_abyss_mark(src, tgt) -> void:
@@ -1887,19 +1921,27 @@ func _perform_basic_attack(h, tgt, reach: float) -> void:
 ## Manual basic attack targeting for the human player. Default priority is
 ## minions, then heroes, then vulnerable structures; the two helper buttons
 ## temporarily force a hero or structure for the next swing.
+func _pick_lowest_hp_hero_in_range(h, max_d: float):
+	var hb = null
+	var best_pct: float = 2.0
+	var hbd: float = 1e9
+	for e in heroes:
+		if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
+			continue
+		var dh: float = e.pos.distance_to(h.pos) - float(e.radius)
+		if dh <= max_d:
+			var pct: float = clampf(float(e.hp) / maxf(1.0, float(e.max_hp)), 0.0, 1.0)
+			if pct < best_pct - 0.0001 or (absf(pct - best_pct) <= 0.0001 and dh < hbd):
+				hb = e
+				best_pct = pct
+				hbd = dh
+	return hb
+
+
 func _pick_player_attack_target(h, reach: float, pref: int):
 	var max_d: float = reach + 2.0
 	if pref == 1:
-		var hb = null
-		var hbd: float = 1e9
-		for e in heroes:
-			if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
-				continue
-			var dh: float = e.pos.distance_to(h.pos) - float(e.radius)
-			if dh <= max_d and dh < hbd:
-				hb = e
-				hbd = dh
-		return hb
+		return _pick_lowest_hp_hero_in_range(h, max_d)
 	if pref == 2:
 		var sb = null
 		var sbd: float = 1e9
@@ -1922,15 +1964,9 @@ func _pick_player_attack_target(h, reach: float, pref: int):
 			mbd = dm
 	if mb != null:
 		return mb
-	for e in heroes:
-		if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
-			continue
-		var d: float = e.pos.distance_to(h.pos) - float(e.radius)
-		if d <= max_d and d < mbd:
-			mb = e
-			mbd = d
-	if mb != null:
-		return mb
+	var low_h = _pick_lowest_hp_hero_in_range(h, max_d)
+	if low_h != null:
+		return low_h
 	for s in structures:
 		if s.team == h.team or not s.alive or not s.vulnerable:
 			continue
@@ -2436,8 +2472,6 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 			if probe.x < Data.WALK_X_MIN + float(h.radius) or probe.x > Data.WALK_X_MAX - float(h.radius):
 				break
 			if probe.y < Data.WALK_Y_MIN + float(h.radius) or probe.y > Data.WALK_Y_MAX - float(h.radius):
-				break
-			if Data.river_water_at(probe, float(h.radius)) and not Data.on_bridge(probe, float(h.radius)):
 				break
 			dist += step_len
 			if _is_walkable(probe, float(h.radius)):
