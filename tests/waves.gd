@@ -220,7 +220,8 @@ func _minion_step_distance(t0: float) -> float:
 	_fresh()
 	g.time = t0
 	g.minions.clear()
-	g._spawn_minion(0, "melee", Vector2(300.0, 180.0), 1.0, 1.0, [Vector2(900.0, 180.0)])
+	# clear stretch between blue outer (792) and red outer (1128): no tower collision
+	g._spawn_minion(0, "melee", Vector2(840.0, 180.0), 1.0, 1.0, [Vector2(1100.0, 180.0)])
 	var m = g.minions[0]
 	m.target = null
 	var x0: float = m.pos.x

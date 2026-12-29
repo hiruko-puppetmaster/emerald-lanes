@@ -106,20 +106,29 @@ func _test_layout() -> void:
 		_check(_vnear(core.pos, Data.PLAZA_CENTERS[team], 0.01), "%s core sits on its base plaza centre (got %s)" % [team_name, str(core.pos)])
 		# Tower order runs outward from the core: inner -> middle -> outer.
 		if team == 0:
-			_check(float(core.pos.x) < float(t_inner.pos.x) and float(t_inner.pos.x) < float(t_mid.pos.x) and float(t_mid.pos.x) < float(t_outer.pos.x), "blue runs core(176) -> inner(400) -> middle(560) -> outer(720)")
+			_check(float(core.pos.x) < float(t_inner.pos.x) and float(t_inner.pos.x) < float(t_mid.pos.x) and float(t_mid.pos.x) < float(t_outer.pos.x), "blue runs core(176) -> inner(360) -> middle(576) -> outer(792)")
 		else:
-			_check(float(t_outer.pos.x) < float(t_mid.pos.x) and float(t_mid.pos.x) < float(t_inner.pos.x) and float(t_inner.pos.x) < float(core.pos.x), "red runs outer(1200) -> middle(1360) -> inner(1520) -> core(1744)")
+			_check(float(t_outer.pos.x) < float(t_mid.pos.x) and float(t_mid.pos.x) < float(t_inner.pos.x) and float(t_inner.pos.x) < float(core.pos.x), "red runs outer(1128) -> middle(1344) -> inner(1560) -> core(1744)")
 		var xs: Array = []
 		for td in [core, t_inner, t_mid, t_outer]:
 			xs.append(int(round(float(td.pos.x))))
 		if team == 0:
-			_check(xs == [176, 400, 560, 720], "blue anchors at 176 / 400 / 560 / 720 (got %s)" % str(xs))
+			_check(xs == [176, 360, 576, 792], "blue anchors at 176 / 360 / 576 / 792 (got %s)" % str(xs))
 		else:
-			_check(xs == [1744, 1520, 1360, 1200], "red anchors at 1744 / 1520 / 1360 / 1200 (got %s)" % str(xs))
+			_check(xs == [1744, 1560, 1344, 1128], "red anchors at 1744 / 1560 / 1344 / 1128 (got %s)" % str(xs))
 		_check(_near(float(t_outer.hp), 950.0), "%s outer tower has 950 HP" % team_name)
 		_check(_near(float(t_mid.hp), 1000.0), "%s middle tower has 1000 HP" % team_name)
 		_check(_near(float(t_inner.hp), 1050.0), "%s inner tower has 1050 HP" % team_name)
 		_check(_near(float(core.hp), 1700.0), "%s core has 1700 HP" % team_name)
+		_check(_near(float(t_outer.range), 100.0) and _near(float(t_mid.range), 100.0) and _near(float(t_inner.range), 100.0), "%s tower attack radius is 100 px" % team_name)
+		_check(_near(float(core.range), 106.0), "%s core attack radius stays 106 px" % team_name)
+		# adjacent tower attack circles are separated by a safe seam (no double-tower aggro)
+		var d_inner_mid: float = t_mid.pos.distance_to(t_inner.pos)
+		var d_mid_outer: float = t_outer.pos.distance_to(t_mid.pos)
+		var seam_a: float = d_inner_mid - float(t_mid.range) - float(t_inner.range)
+		var seam_b: float = d_mid_outer - float(t_mid.range) - float(t_outer.range)
+		_check(seam_a >= 15.99 and seam_b >= 15.99, "%s inner/middle and middle/outer attack circles leave a 16 px seam (got %.2f / %.2f px)" % [team_name, seam_a, seam_b])
+		_check(d_inner_mid >= 215.9 and d_mid_outer >= 215.9, "%s towers are ~216 px apart between tiers (got %.1f / %.1f px)" % [team_name, d_inner_mid, d_mid_outer])
 		# neighbour gap clears both tower bodies with breathing room
 		var min_gap: float = 1e9
 		for i in range(1, towers.size()):
@@ -232,9 +241,9 @@ func _test_route_clearance() -> void:
 	_check(_vnear(rb[0], Vector2(258.0, 184.0), 0.01), "blue route starts at its first waypoint")
 	_check(_vnear(rb[10], Vector2(960.0, 198.0), 0.01), "blue route crosses mid lane at waypoint 10")
 	_check(_vnear(rb[20], Vector2(1662.0, 184.0), 0.01), "blue route ends on the red side at (1662, 184)")
-	_check(_vnear(rr[0], Vector2(1590.0, 176.0), 0.01), "red route starts at the red-side waypoint (1590, 176)")
+	_check(_vnear(rr[0], Vector2(1590.0, 177.0), 0.01), "red route starts at the red-side waypoint (1590, 177)")
 	_check(_vnear(rr[0], rb[19], 0.01), "red route starts at blue's second-to-last waypoint")
-	_check(_vnear(rr[8], Vector2(1128.0, 198.0), 0.01) and _vnear(rr[9], Vector2(960.0, 198.0), 0.01) and _vnear(rr[10], Vector2(792.0, 198.0), 0.01), "red route passes (1128, 198) -> (960, 198) -> (792, 198)")
+	_check(_vnear(rr[8], Vector2(1130.0, 198.0), 0.01) and _vnear(rr[9], Vector2(960.0, 198.0), 0.01) and _vnear(rr[10], Vector2(790.0, 198.0), 0.01), "red route passes (1130, 198) -> (960, 198) -> (790, 198)")
 	_check(_vnear(rr[9], rb[10], 0.01), "red route's mid-lane waypoint matches blue's (960, 198)")
 	_check(_vnear(rr[rr.size() - 2], Vector2(258.0, 184.0), 0.01), "red route ends at the blue-side waypoint before exit")
 	_check(_vnear(rr[rr.size() - 1], Vector2(210.0, 183.0), 0.01), "red route exits toward the blue core")
@@ -290,14 +299,14 @@ func _travel_to(h, target, from_pos: Vector2) -> Dictionary:
 	h.move = Vector2.ZERO
 	var speed: float = float(Data.HEROES[h.kind].speed)
 	var hit_r: float = float(target.radius) + Data.hero_reach(h.kind) + 2.0
-	var body_r: float = float(target.radius) + float(h.radius) + 1.0
+	var body_r: float = float(target.radius) + float(h.radius) + 1.5
 	var t: float = 0.0
 	var t_hit: float = -1.0
 	for i in range(int(20.0 / DT) + 2):
 		var d: float = h.pos.distance_to(target.pos)
 		if t_hit < 0.0 and d <= hit_r:
 			t_hit = t
-		if d <= body_r + 0.5:
+		if d <= body_r + 0.02:
 			return {"hit": (t_hit if t_hit >= 0.0 else t), "body": t, "end": h.pos}
 		var dir: Vector2 = (target.pos - h.pos).normalized()
 		g._move_entity(h, dir * speed * DT)

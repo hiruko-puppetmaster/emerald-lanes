@@ -6,7 +6,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/controls.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(850.0, 180.0)
+const STAGE := Vector2(900.0, 180.0)
 
 var _fail := 0
 var g
@@ -500,7 +500,7 @@ func _test_structure_preference() -> void:
 	_check(outer != null and mid != null and inner != null and core != null, "red has outer, middle, inner towers and a core")
 	_check(bool(outer.vulnerable), "red outer tower starts vulnerable")
 	_check(not bool(mid.vulnerable) and not bool(inner.vulnerable) and not bool(core.vulnerable), "middle/inner towers and core start protected")
-	g.player.pos = Vector2(1075.0, 180.0)
+	g.player.pos = Vector2(1016.0, 180.0)
 	_check(g._is_walkable(g.player.pos, 7.0), "staging point near red outer tower is walkable")
 	_check(g.player.pos.distance_to(outer.pos) > float(outer.range) + float(g.player.radius), "staging point is outside red outer tower range")
 	var thp: float = outer.hp
@@ -553,7 +553,7 @@ func _test_structure_preference() -> void:
 	mid.hp = 0.0
 	g._update_vulnerability()
 	_check(bool(inner.vulnerable) and not bool(core.vulnerable), "inner tower unlocks after the middle tower falls, core stays protected")
-	g.player.pos = Vector2(1410.0, 180.0)
+	g.player.pos = Vector2(1452.0, 180.0)
 	_check(g._is_walkable(g.player.pos, 7.0), "staging point between the red middle and inner towers is walkable")
 	pick = g._pick_player_attack_target(g.player, 110.0, 2)
 	_check(pick == inner, "structure preference now picks the exposed inner tower")
@@ -561,7 +561,7 @@ func _test_structure_preference() -> void:
 	inner.hp = 0.0
 	g._update_vulnerability()
 	_check(bool(core.vulnerable), "core unlocks once all three towers are dead")
-	g.player.pos = Vector2(1640.0, 180.0)
+	g.player.pos = Vector2(1630.0, 180.0)
 	_check(g._is_walkable(g.player.pos, 7.0), "staging point in front of the red core is walkable")
 	pick = g._pick_player_attack_target(g.player, 110.0, 2)
 	_check(pick == core, "structure preference picks the core after all three towers are down")

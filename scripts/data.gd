@@ -45,13 +45,13 @@ const LANE_POINTS := [
 # below the middle tower and below the outer tower, so it stays clear of every
 # tower body while keeping the base-to-mid trip at ~16 s.
 const MINION_ROUTE := [
-	Vector2(258.0, 184.0), Vector2(330.0, 176.0),
-	Vector2(364.0, 153.0), Vector2(440.0, 153.0), Vector2(480.0, 178.0),
-	Vector2(508.0, 205.0), Vector2(524.0, 206.0), Vector2(600.0, 206.0),
-	Vector2(668.0, 200.0), Vector2(792.0, 198.0), Vector2(960.0, 198.0),
-	Vector2(1128.0, 198.0), Vector2(1252.0, 200.0), Vector2(1320.0, 206.0),
-	Vector2(1396.0, 206.0), Vector2(1412.0, 205.0), Vector2(1440.0, 178.0),
-	Vector2(1480.0, 153.0), Vector2(1556.0, 153.0), Vector2(1590.0, 176.0),
+	Vector2(258.0, 184.0), Vector2(330.0, 177.0),
+	Vector2(331.0, 153.0), Vector2(389.0, 153.0), Vector2(440.0, 180.0),
+	Vector2(528.0, 206.0), Vector2(540.0, 207.0), Vector2(612.0, 207.0),
+	Vector2(700.0, 202.0), Vector2(790.0, 198.0), Vector2(960.0, 198.0),
+	Vector2(1130.0, 198.0), Vector2(1220.0, 202.0), Vector2(1308.0, 207.0),
+	Vector2(1380.0, 207.0), Vector2(1392.0, 206.0), Vector2(1480.0, 180.0),
+	Vector2(1531.0, 153.0), Vector2(1589.0, 153.0), Vector2(1590.0, 177.0),
 	Vector2(1662.0, 184.0),
 ]
 const WALK_LANE_HALF := 47.0
@@ -61,7 +61,7 @@ const WALK_Y_MAX := 248.0
 # --- minion waves ---
 # Waves spawn every 30 s starting at 0:10 (0:40, 1:10, ...). Base minion speeds
 # put a wave in mid lane about 16 s after spawning (melee/caster 46 px/s along
-# the ~750 px half-route); siege engines are slower. This lane is the only lane
+# the ~755 px half-route); siege engines are slower. This lane is the only lane
 # in the prototype, so there are no side-lane travel times to configure.
 # Speed keeps the same 30 s spawn timer for the whole match: a small ramp each
 # minute plus a chunkier boost at 12:00, capped at +60%.
@@ -74,15 +74,17 @@ const MINION_SPEED_MAX_MULT := 1.6
 
 # --- structures (3 towers per team: tier 0 outer, tier 1 middle, tier 2 inner, then core) ---
 # Blue structures are listed core -> inner -> middle -> outer, red outer -> middle -> inner -> core.
-# Outer towers sit on the sloped lane centre (y = 170.67 at x = 720 / 1200).
+# Towers are 216 px apart (100 px attack radius leaves a 16 px safe seam between adjacent circles)
+# and 336 px separate the two outer towers around mid lane. Outer towers sit on the sloped lane
+# centre (y = 169.705 at x = 792 / 1128).
 const STRUCTURES := [
 	{"team": 0, "cls": "core", "pos": Vector2(176.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
-	{"team": 0, "cls": "tower", "pos": Vector2(400.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "cls": "tower", "pos": Vector2(560.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "cls": "tower", "pos": Vector2(720.0, 170.6667), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 1, "cls": "tower", "pos": Vector2(1200.0, 170.6667), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "tower", "pos": Vector2(1360.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "tower", "pos": Vector2(1520.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 0, "cls": "tower", "pos": Vector2(360.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "cls": "tower", "pos": Vector2(576.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "cls": "tower", "pos": Vector2(792.0, 169.7053), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 1, "cls": "tower", "pos": Vector2(1128.0, 169.7053), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "cls": "tower", "pos": Vector2(1344.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "cls": "tower", "pos": Vector2(1560.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
 	{"team": 1, "cls": "core", "pos": Vector2(1744.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
 ]
 

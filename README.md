@@ -117,29 +117,32 @@ rest of the HUD.
   order outer → middle → inner, and the core only becomes vulnerable after all three are down. A tower is invulnerable
   while any lower-tier tower on its team still stands. Attacking an invulnerable structure shows `IMMUNE`.
 - **Structures** (8 total, per team): outer tower 950 HP, middle tower 1000 HP, inner tower 1050 HP — each 64 dmg /
-  116 range / 0.85 s — and the core 1700 HP / 52 dmg / 106 range / 1.0 s. Blue anchors run from the base outward:
-  core x = 176, inner 400, middle 560, outer 720; red mirrors them at 1744 / 1520 / 1360 / 1200 (outer towers sit
-  on the sloped lane centre at y = 170.67). Destroying any structure gives the killer +150 gold and every living
-  ally +90 XP. Tower shots hurt minions, heroes and the attacker who damages an enemy hero under the tower.
-- **Hero travel**: from its fountain a hero reaches its own outermost (3rd) tower in 6.4–6.9 s to attack range and
-  7.2–7.9 s body-to-body, and even the enemy innermost (3rd) tower in 15.4–15.8 s to attack range and 15.9–17.4 s
-  body-to-body (worst case Tide, 17.4 s) — so either 3rd tower is reachable within **18 s** for every hero on both
-  teams.
+  100 range / 0.85 s — and the core 1700 HP / 52 dmg / 106 range / 1.0 s. Blue anchors run from the base outward:
+  core x = 176, inner 360, middle 576, outer 792; red mirrors them at 1744 / 1560 / 1344 / 1128 (outer towers sit
+  on the sloped lane centre at y = 169.705). Adjacent towers are 216 px apart, so the 100 px attack circles leave a
+  ~16 px safe seam between inner/middle and middle/outer; the two outer towers sit 336 px apart around mid lane
+  (136 px of neutral lane outside both circles). Destroying any structure gives the killer +150 gold and every
+  living ally +90 XP. Tower shots hurt minions, heroes and the attacker who damages an enemy hero under the tower.
+- **Hero travel**: from its fountain a hero reaches its own outermost (3rd) tower in 7.2–7.7 s to attack range and
+  8.0–8.5 s body-to-body, and even the enemy innermost (3rd) tower in 15.8–16.2 s to attack range and 16.3–17.4 s
+  body-to-body (worst case Tide, 17.37 s) — so either 3rd tower is reachable within **18 s** for every hero on both
+  teams. Centre-to-centre that is 696 px fountain→outer and 1464 px fountain→enemy inner (7.91 s / 16.64 s at
+  Bramble's 88 px/s).
 - **Minion waves**: a wave spawns every **30 s**, starting at **0:10** — 0:40, 1:10, 1:40, and so on. The 30 s timer
   stays fixed for the whole match, including after the 12:00 speed boost. A wave is 3 melee + 1 caster; every 3rd
   wave adds a siege engine. Minions follow a 21-waypoint route along the single lane that weaves above each inner
   tower and below each middle and outer tower, clearing every structure body by at least 10 px (melee 250 HP /
   14 dmg, caster 160 HP / 19 dmg ranged, siege 500 HP / 30 dmg, 1.5× damage to structures). At base speeds a wave
-  reaches the mid-lane meeting point (map centre, x = 960) **15.9–16.1 s** after spawning, within the 15–17 s
-  target. This prototype has only one lane, so there are no side lanes or side-lane travel times.
+  reaches the mid-lane meeting point (map centre, x = 960) **15.9–16.1 s** after spawning (15.87 s blue / 16.10 s
+  red), within the 15–17 s target. This prototype has only one lane, so there are no side lanes or side-lane travel times.
 - **Late-game minion speed**: every living and future minion moves with a global multiplier that starts at `1.00×`,
   ramps by `+1.5%` per minute (`1.09×` at 6:00, `1.18×` just before 12:00), gets an extra **`+15%` boost at 12:00**
   (`1.33×`, announced as `MINION HASTE - LANE SPEED UP`), and keeps ramping to a `1.60×` cap at 30:00. A boosted wave
-  reaches mid lane in ~12.1 s. The 30 s spawn interval is independent of this multiplier.
+  reaches mid lane in ~12.0–12.1 s. The 30 s spawn interval is independent of this multiplier.
 - **Wave scaling and empowerment**: wave `w` has HP × `(1 + 0.05·(w−1))` and damage × `(1 + 0.03·(w−1))`. Each dead
   enemy tower empowers your future waves: `+20%` HP and `+10%` damage per tower, an extra siege minion at one dead
   tower, an extra melee minion at two and a second extra siege minion at all three. This is the snowball / closing
-  tool that lets bots finish matches in roughly 8–24 minutes on the 30 s cadence.
+  tool that lets bots finish matches in roughly 8–15 minutes on the 30 s cadence.
 - **Heroes**: Bramble (Leaf Archer, Marksman, 550 HP), Ember (Flame Brawler, Fighter, 680 HP), Tide (Tide Mage,
   Mage, 590 HP). Skills scale with level; cooldowns are 4.5–14 s and start ready.
 
@@ -190,10 +193,11 @@ Hero basic attacks use the reach of their role. Ranges are stored as inclusive b
 ### Tuning note
 
 Bots and pacing were tuned with repeated 8-seed autoplay runs (fixed 30 Hz simulation, all six heroes bot-controlled).
-With the 30 s wave cadence (first wave at 0:10), the 3-tower structure chain and the 12:00 speed boost, all 8 seeds
-finish, in 7.82–23.83 minutes (average ≈ 13.06 min), with a 4–4 blue/red split; 5 of the 8 seeds reach the 12:00
-boost. If you change structure HP, respawn timers, wave cadence or wave scaling, re-run `tests/smoke.gd` and expect
-match length to move.
+With the 30 s wave cadence (first wave at 0:10), the tightened 3-tower layout (100 px tower radius, 216 px tier
+gaps) and the 12:00 speed boost, all 8 seeds finish, in 7.92–15.18 minutes (average ≈ 10.97 min), with a 5–3
+blue/red split; 3 of the 8 seeds reach the 12:00 boost. The deterministic smoke seed is a longer outlier at
+21.19 min. If you change structure HP, tower radius, respawn timers, wave cadence or wave scaling, re-run
+`tests/smoke.gd` and expect match length to move.
 
 ## Project layout
 
@@ -266,9 +270,9 @@ Lets bots play one full autoplay match with manual 30 Hz stepping (deterministic
 that hero positions are finite and walkable, HP/level/cooldown bounds hold, minion HP and waypoint indices are valid,
 structure HP stays within `[0, max_hp]` and the minion count stays bounded. It also checks menu/restart/pause/debug
 keys, that the match reaches `ENDED` with a winner, and that the loser core is destroyed. Prints `SMOKE RESULT: PASS`
-and exits 0 on success. Expected runtime is ~15–25 s (one match of 10–12 simulated minutes); with the 30 s wave
-cadence, the 3-tower layout and role-based reaches, the deterministic baseline match ends at 710.3 s (11.84 min)
-with the blue core destroyed (red wins, `winner=1`).
+and exits 0 on success. Expected runtime is ~35–50 s (one match of up to ~21 simulated minutes); with the 30 s wave
+cadence, the tightened 3-tower layout and role-based reaches, the deterministic baseline match ends at 1271.5 s
+(21.19 min) with the red core destroyed (blue wins, `winner=0`).
 
 ### Headless wave tests
 
@@ -277,8 +281,8 @@ godot --headless --path . --script res://tests/waves.gd
 ```
 
 Checks the 30 s wave interval and 0:10 first-wave start, that no wave spawns early and that subsequent waves land at
-0:40, 1:10 and 1:40; measures a lone blue and red wave's time to the mid-lane centre (15.87 s blue / 16.13 s red at
-base speed, 11.93 s / 12.13 s at 12:00, within the 15–17 s and ~12 s targets); verifies the speed curve (1.0× start, +1.5%/min ramp, +15% step at 12:00, 1.6× cap, never decreasing) and
+0:40, 1:10 and 1:40; measures a lone blue and red wave's time to the mid-lane centre (15.87 s blue / 16.10 s red at
+base speed, 11.93 s / 12.10 s at 12:00, within the 15–17 s and ~12 s targets); verifies the speed curve (1.0× start, +1.5%/min ramp, +15% step at 12:00, 1.6× cap, never decreasing) and
 that actual minion movement and `_entity_velocity` use it while slows still stack; and checks that the spawn cadence
 stays 30 s across 12:00 with `MINION HASTE` announced exactly once. Prints `WAVES RESULT: PASS (0 failures)` and
 exits 0 on success (~3–4 s).
@@ -289,14 +293,15 @@ exits 0 on success (~3–4 s).
 godot --headless --path . --script res://tests/towers.gd
 ```
 
-Checks the 8-structure layout (3 towers + core per team, anchors 176/400/560/720 and 1744/1520/1360/1200, blue/red
-mirror symmetry, tower HP tiers, cores on their base plaza centres), that only the outer towers start vulnerable, and
-that damage is refused until the previous tier falls (outer → middle → inner → core on both teams, including that a
-skipped middle tower never exposes the inner tower or core). Walks the 21-waypoint blue and red minion route at
-siege-unit radius to confirm every waypoint is walkable and the route clears every structure body by ≥ 10 px, and
-drives each hero from its fountain (using the real movement/collision code) to prove the hero's own outermost tower
-is reached in ≤ 10 s and even the enemy innermost tower in ≤ 18 s. Prints `TOWERS RESULT: PASS (0 failures)` and
-exits 0 on success (~1 s).
+Checks the 8-structure layout (3 towers + core per team, anchors 176/360/576/792 and 1744/1560/1344/1128, blue/red
+mirror symmetry, tower HP tiers, 100 px tower / 106 px core attack radius, ~16 px safe seams between adjacent tower
+circles and 336 px between the outer towers, cores on their base plaza centres), that only the outer towers start
+vulnerable, and that damage is refused until the previous tier falls (outer → middle → inner → core on both teams,
+including that a skipped middle tower never exposes the inner tower or core). Walks the 21-waypoint blue and red
+minion route at siege-unit radius to confirm every waypoint is walkable and the route clears every structure body by
+≥ 10 px, and drives each hero from its fountain (using the real movement/collision code) to prove the hero's own
+outermost tower is reached in ≤ 10 s (8.0–8.5 s measured) and even the enemy innermost tower in ≤ 18 s (worst Tide
+17.37 s). Prints `TOWERS RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
 
 ### Headless role tests
 
