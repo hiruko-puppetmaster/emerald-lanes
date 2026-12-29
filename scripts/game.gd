@@ -9,14 +9,18 @@ const Render = preload("res://scripts/render.gd")
 enum State { MENU, PLAYING, PAUSED, ENDED }
 
 const STRUCT_BODY_R := 15.0
-const JOY_RADIUS := 34.0
 const AIM_RANGE := 56.0
 const AIM_DEAD := 8.0
+const AIM_MANUAL_PX := 11.0
+const AIM_MOUSE_ID := -2
+const ASSIST_EXTEND := 84.0
+const ATK_BUFFER_TIME := 0.32
 
 var state: int = State.MENU
 var time := 0.0
 var wave_index := 0
 var wave_timer := 0.0
+var speed_boost_announced := false
 var next_id := 1
 
 var heroes: Array = []
@@ -54,14 +58,26 @@ var aim_touch := -1
 var aim_skill := -1
 var aim_vec := Vector2.ZERO
 var aim_btn_pos := Vector2.ZERO
+var aim_press_pos := Vector2.ZERO
+var aim_cursor := Vector2.ZERO
+var aim_manual := false
+var aim_manual_mouse := false
+var aim_key := 0
+var assist_target = null
 var skill_flash := [0.0, 0.0, 0.0]
 var atk_flash := 0.0
+var atk_flash_ok := true
+var atk_buffer := 0.0
+var atk_msg_cd := 0.0
+var pref_flash := 0.0
+var cancel_flash := 0.0
 var mouse_pos := Vector2.ZERO
 var mouse_active := false
 
 # misc
 var debug_overlay := false
 var debug_autoplay := false
+var debug_freeze_bots := false
 var menu_t := 0.0
 var cloud_off := 0.0
 var match_count := 0
@@ -166,6 +182,7 @@ func _reset_match() -> void:
 	time = 0.0
 	wave_index = 0
 	wave_timer = Data.FIRST_WAVE_DELAY
+	speed_boost_announced = false
 	next_id = 1
 	heroes.clear()
 	minions.clear()
@@ -182,9 +199,15 @@ func _reset_match() -> void:
 	joy_active = false
 	joy_touch = -1
 	joy_vec = Vector2.ZERO
-	aim_touch = -1
-	aim_skill = -1
-	aim_vec = Vector2.ZERO
+	joy_origin = Vector2.ZERO
+	joy_pos = Vector2.ZERO
+	_clear_aim_state()
+	atk_flash = 0.0
+	atk_flash_ok = true
+	atk_buffer = 0.0
+	atk_msg_cd = 0.0
+	pref_flash = 0.0
+	cancel_flash = 0.0
 	for i in range(3):
 		skill_flash[i] = 0.0
 	bot_rng.seed = 424242 + match_count * 7919
@@ -247,9 +270,8 @@ func _set_paused(v: bool) -> void:
 		joy_active = false
 		joy_touch = -1
 		joy_vec = Vector2.ZERO
-		aim_touch = -1
-		aim_skill = -1
-		aim_vec = Vector2.ZERO
+		_clear_aim_state()
+		atk_buffer = 0.0
 	elif not v and state == State.PAUSED:
 		state = State.PLAYING
 
@@ -261,9 +283,8 @@ func _end_match() -> void:
 	joy_active = false
 	joy_touch = -1
 	joy_vec = Vector2.ZERO
-	aim_touch = -1
-	aim_skill = -1
-	aim_vec = Vector2.ZERO
+	_clear_aim_state()
+	atk_buffer = 0.0
 
 
 func _process(delta: float) -> void:
@@ -280,6 +301,12 @@ func _process(delta: float) -> void:
 			skill_flash[i] = maxf(0.0, skill_flash[i] - dt)
 	if atk_flash > 0.0:
 		atk_flash = maxf(0.0, atk_flash - dt)
+	if pref_flash > 0.0:
+		pref_flash = maxf(0.0, pref_flash - dt)
+	if cancel_flash > 0.0:
+		cancel_flash = maxf(0.0, cancel_flash - dt)
+	if atk_msg_cd > 0.0:
+		atk_msg_cd = maxf(0.0, atk_msg_cd - dt)
 	queue_redraw()
 	if hud != null:
 		hud.queue_redraw()
@@ -295,6 +322,9 @@ func _update_ambient(dt: float) -> void:
 
 func _update_match(dt: float) -> void:
 	time += dt
+	if not speed_boost_announced and time >= Data.MINION_SPEED_BOOST_TIME:
+		speed_boost_announced = true
+		_add_message("MINION HASTE - LANE SPEED UP", Data.GOLD, 2.6)
 	wave_timer -= dt
 	if wave_timer <= 0.0:
 		wave_index += 1
@@ -329,9 +359,46 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		mouse_pos = event.position
 		mouse_active = true
+		if state == State.PLAYING and aim_skill >= 0 and aim_touch == AIM_MOUSE_ID:
+			if not aim_manual_mouse and not aim_manual and mouse_pos.distance_to(aim_press_pos) > AIM_MANUAL_PX:
+				aim_manual_mouse = true
+				assist_target = null
+			if aim_manual_mouse:
+				aim_cursor = mouse_pos
+	elif event is InputEventMouseButton:
+		mouse_pos = event.position
+		mouse_active = true
+		if event.pressed and int(event.button_index) == MOUSE_BUTTON_RIGHT:
+			if state == State.PLAYING and aim_skill >= 0:
+				_cancel_aim()
 	elif event is InputEventKey:
 		if event.pressed and not event.echo:
 			_key_down(int(event.keycode))
+		elif not event.pressed:
+			_key_up(int(event.keycode))
+
+
+func _hit_cancel(l: Dictionary, pos: Vector2) -> bool:
+	var cc: Vector2 = l.cancel
+	return pos.distance_to(cc) <= float(l.cancel_r) + 6.0
+
+
+func _hit_joy(l: Dictionary, pos: Vector2) -> bool:
+	var jc: Vector2 = l.joy
+	return pos.distance_to(jc) <= float(l.joy_r) + 16.0
+
+
+func _aim_over_cancel(pos: Vector2) -> bool:
+	var l: Dictionary = Data.hud_layout(_vp())
+	return _hit_cancel(l, pos)
+
+
+func _cancel_hovered() -> bool:
+	if aim_skill < 0:
+		return false
+	if aim_touch == AIM_MOUSE_ID:
+		return aim_manual_mouse and _aim_over_cancel(aim_cursor)
+	return _aim_over_cancel(aim_cursor)
 
 
 func _touch_down(idx: int, pos: Vector2) -> void:
@@ -355,58 +422,123 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 			if (l.pause as Rect2).grow(4.0).has_point(pos):
 				_set_paused(true)
 				return
+			if aim_skill >= 0:
+				if idx != aim_touch:
+					# A second finger cancels the aim; tapping the sword cancels and attacks.
+					if pos.distance_to(l.atk) <= float(l.atk_r) + 2.0:
+						_cancel_aim()
+						_player_basic_attack()
+					else:
+						_cancel_aim()
+				return
+			if _hit_cancel(l, pos):
+				return
+			if pos.distance_to(l.helmet) <= float(l.helmet_r) + 4.0:
+				_toggle_attack_pref(1)
+				return
+			if pos.distance_to(l.tower) <= float(l.tower_r) + 4.0:
+				_toggle_attack_pref(2)
+				return
 			var skills: Array = l.skills
 			for k in range(3):
-				if pos.distance_to(skills[k]) <= float(l.skill_r) + 7.0:
-					if aim_touch == -1:
-						_begin_aim(idx, k, skills[k])
+				if pos.distance_to(skills[k]) <= float(l.skill_r) + 5.0:
+					_begin_aim(idx, k, skills[k], pos)
 					return
-			if pos.distance_to(l.atk) <= float(l.atk_r) + 4.0:
-				_toggle_target_mode()
+			if pos.distance_to(l.atk) <= float(l.atk_r) + 2.0:
+				_player_basic_attack()
 				return
-			if not joy_active:
+			if not joy_active and _hit_joy(l, pos):
+				var jc: Vector2 = l.joy
 				joy_active = true
 				joy_touch = idx
-				joy_origin = pos
+				joy_origin = jc
 				joy_pos = pos
-				joy_vec = Vector2.ZERO
+				joy_vec = ((pos - jc) / float(l.joy_travel)).limit_length(1.0)
 
 
 func _touch_move(idx: int, pos: Vector2) -> void:
 	if idx == joy_touch and joy_active:
 		joy_pos = pos
-		var d: Vector2 = pos - joy_origin
-		joy_vec = d.limit_length(JOY_RADIUS) / JOY_RADIUS
-	elif idx == aim_touch:
-		aim_vec = pos - aim_btn_pos
+		var l: Dictionary = Data.hud_layout(_vp())
+		var jc: Vector2 = l.joy
+		joy_vec = ((pos - jc) / float(l.joy_travel)).limit_length(1.0)
+	elif idx == aim_touch and aim_skill >= 0:
+		aim_cursor = pos
+		if not aim_manual and not aim_manual_mouse and pos.distance_to(aim_press_pos) > AIM_MANUAL_PX:
+			aim_manual = true
+			assist_target = null
+		if aim_manual:
+			aim_vec = pos - aim_btn_pos
 
 
 func _touch_up(idx: int, pos: Vector2) -> void:
-	if idx == joy_touch:
+	if idx == joy_touch and joy_active:
 		joy_active = false
 		joy_touch = -1
 		joy_vec = Vector2.ZERO
 		return
-	if idx == aim_touch:
-		var k: int = aim_skill
-		var vec: Vector2 = pos - aim_btn_pos
-		aim_touch = -1
-		aim_skill = -1
-		aim_vec = Vector2.ZERO
+	if idx == aim_touch and aim_skill >= 0:
+		aim_cursor = pos
+		if _aim_over_cancel(pos):
+			_cancel_aim()
+			return
 		if state == State.PLAYING and player != null and player.alive and not debug_autoplay:
-			_player_cast(k, vec)
+			if aim_manual:
+				aim_vec = pos - aim_btn_pos
+			_cast_current_aim()
+		else:
+			_clear_aim_state()
 
 
-func _begin_aim(idx: int, k: int, btn: Vector2) -> void:
-	if player == null or not player.alive:
+func _begin_aim(idx: int, k: int, btn: Vector2, press_pos: Vector2 = Vector2.INF, key: int = 0) -> void:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return
+	if aim_skill >= 0:
 		return
 	if player.cd[k] > 0.0:
 		skill_flash[k] = 0.3
 		return
 	aim_touch = idx
 	aim_skill = k
-	aim_vec = Vector2.ZERO
 	aim_btn_pos = btn
+	aim_press_pos = btn if press_pos == Vector2.INF else press_pos
+	aim_cursor = aim_press_pos
+	aim_manual = false
+	aim_manual_mouse = false
+	aim_key = key
+	assist_target = null
+	aim_vec = Vector2.ZERO
+	atk_buffer = 0.0
+	_update_player_aim(0.0)
+
+
+func _clear_aim_state() -> void:
+	aim_touch = -1
+	aim_skill = -1
+	aim_vec = Vector2.ZERO
+	aim_btn_pos = Vector2.ZERO
+	aim_press_pos = Vector2.ZERO
+	aim_cursor = Vector2.ZERO
+	aim_manual = false
+	aim_manual_mouse = false
+	aim_key = 0
+	assist_target = null
+
+
+func _cancel_aim() -> void:
+	if aim_skill >= 0:
+		cancel_flash = 0.3
+	_clear_aim_state()
+	atk_buffer = 0.0
+
+
+func _cast_current_aim() -> void:
+	if aim_skill < 0:
+		return
+	var k: int = aim_skill
+	if state == State.PLAYING and player != null and player.alive and not debug_autoplay:
+		_player_cast(k, aim_vec)
+	_clear_aim_state()
 
 
 func _joy_move() -> Vector2:
@@ -440,29 +572,236 @@ func _aim_aoe_t(sk: Dictionary, vec: Vector2) -> float:
 	return 0.72
 
 
+# --- assisted skill aiming -------------------------------------------------
+func _skill_effective_range(sk: Dictionary) -> float:
+	var st: String = sk.type
+	if st == "line":
+		return float(sk.range)
+	if st == "dash":
+		return float(sk.range) + 8.0
+	if st == "slash":
+		var hr: float = float(player.radius) if player != null else 7.0
+		return float(sk.range) + hr + 4.0
+	if st == "aoe":
+		return float(sk.range) + float(sk.radius) * 0.35
+	return 0.0
+
+
+func _assist_keep_range(sk: Dictionary) -> float:
+	return _skill_effective_range(sk) + ASSIST_EXTEND + 90.0
+
+
+func _pick_assist_target(k: int):
+	if player == null:
+		return null
+	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+	var st: String = sk.type
+	if st == "self_aoe" or st == "heal":
+		return null
+	var eff: float = _skill_effective_range(sk)
+	var ext: float = eff + ASSIST_EXTEND
+	# First look for an enemy inside the skill's effective reach, then widen the
+	# net to the extended acquisition ring so holding a skill still locks on.
+	for pass_i in range(2):
+		var lim: float = eff if pass_i == 0 else ext
+		var best = null
+		var best_score: float = 1e9
+		for h in heroes:
+			if h.team == player.team or not h.alive:
+				continue
+			var dh: float = h.pos.distance_to(player.pos)
+			if dh <= lim:
+				var sh: float = dh - 26.0
+				if sh < best_score:
+					best = h
+					best_score = sh
+		for m in minions:
+			if m.team == player.team or not m.alive:
+				continue
+			var dm: float = m.pos.distance_to(player.pos)
+			if dm <= lim:
+				var sm: float = dm + (6.0 if m.kind == "siege" else 0.0)
+				if sm < best_score:
+					best = m
+					best_score = sm
+		if best != null:
+			return best
+	return null
+
+
+func _entity_velocity(e) -> Vector2:
+	if e == null:
+		return Vector2.ZERO
+	if e.cls == "hero":
+		if not e.alive or not e.moving:
+			return Vector2.ZERO
+		var mv: Vector2 = e.move
+		if mv.length() < 0.1:
+			return Vector2.ZERO
+		return mv.normalized() * float(Data.HEROES[e.kind].speed) * (1.0 - float(e.slow_amt))
+	if e.cls == "minion":
+		if not e.alive or not e.moving:
+			return Vector2.ZERO
+		return e.facing.normalized() * float(Data.MINIONS[e.kind].speed) * Data.minion_speed_mult(time) * (1.0 - float(e.slow_amt))
+	return Vector2.ZERO
+
+
+func _assist_predicted_point(k: int, tgt) -> Vector2:
+	if player == null or tgt == null:
+		return Vector2.ZERO
+	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+	var vel: Vector2 = _entity_velocity(tgt)
+	if vel == Vector2.ZERO:
+		return tgt.pos
+	var st: String = sk.type
+	if st == "line":
+		var d: float = tgt.pos.distance_to(player.pos)
+		var tt: float = d / maxf(1.0, float(sk.speed))
+		return tgt.pos + (vel * tt * 0.9).limit_length(44.0)
+	if st == "aoe":
+		return tgt.pos + (vel * float(sk.delay) * 0.85).limit_length(34.0)
+	return tgt.pos
+
+
+func _update_player_aim(_dt: float) -> void:
+	if aim_skill < 0 or player == null:
+		return
+	if not player.alive:
+		_clear_aim_state()
+		return
+	var k: int = aim_skill
+	if aim_manual:
+		assist_target = null
+		aim_vec = aim_cursor - aim_btn_pos
+		return
+	if aim_manual_mouse:
+		assist_target = null
+		var mw: Vector2 = _screen_to_world(mouse_pos)
+		aim_vec = mw - player.pos
+		if aim_vec.length() > 0.5:
+			player.facing = aim_vec.normalized()
+			if aim_vec.x > 0.1:
+				player.face_sign = 1
+			elif aim_vec.x < -0.1:
+				player.face_sign = -1
+		return
+	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+	var st: String = sk.type
+	if st == "self_aoe" or st == "heal":
+		assist_target = null
+		aim_vec = Vector2.ZERO
+		return
+	if assist_target != null:
+		if not assist_target.alive or int(assist_target.team) == int(player.team) or assist_target.pos.distance_to(player.pos) > _assist_keep_range(sk):
+			assist_target = null
+	if assist_target == null:
+		assist_target = _pick_assist_target(k)
+	if assist_target != null:
+		var pp: Vector2 = _assist_predicted_point(k, assist_target)
+		aim_vec = pp - player.pos
+		if aim_vec.length() > 0.5:
+			player.facing = aim_vec.normalized()
+			if aim_vec.x > 0.1:
+				player.face_sign = 1
+			elif aim_vec.x < -0.1:
+				player.face_sign = -1
+	else:
+		assist_target = null
+		aim_vec = Vector2.ZERO
+
+
+func _compute_aim(k: int, vec: Vector2) -> Dictionary:
+	if player == null:
+		return {"dir": Vector2.RIGHT, "tp": Vector2.ZERO}
+	var h = player
+	var sk: Dictionary = Data.HEROES[h.kind].skills[k]
+	var st: String = sk.type
+	var dir: Vector2 = _dir_from_aim(vec)
+	var srange: float = float(sk.get("range", 60.0))
+	var tp: Vector2 = h.pos + dir * (srange * _aim_aoe_t(sk, vec))
+	if aim_skill == k and assist_target != null and not aim_manual and not aim_manual_mouse:
+		var tgt = assist_target
+		if tgt.alive and int(tgt.team) != int(h.team):
+			var sp: Vector2 = _assist_predicted_point(k, tgt)
+			var to: Vector2 = sp - h.pos
+			if to.length() > 0.5:
+				dir = to.normalized()
+			if st == "aoe":
+				tp = h.pos + to.limit_length(srange)
+			elif st == "self_aoe" or st == "heal":
+				tp = h.pos
+			else:
+				tp = sp
+	elif aim_skill == k and aim_manual_mouse:
+		var mw: Vector2 = _screen_to_world(mouse_pos)
+		var tom: Vector2 = mw - h.pos
+		if tom.length() > 0.5:
+			dir = tom.normalized()
+		if st == "aoe":
+			tp = h.pos + tom.limit_length(srange)
+		elif st == "self_aoe" or st == "heal":
+			tp = h.pos
+		else:
+			tp = mw
+	return {"dir": dir, "tp": tp}
+
+
+func _unit_label(u) -> String:
+	if u == null:
+		return ""
+	if u.cls == "hero":
+		return str(u.name)
+	if u.cls == "minion":
+		if u.kind == "siege":
+			return "SIEGE ENGINE"
+		return str(u.kind).to_upper() + " MINION"
+	if u.get("is_struct", false):
+		return "TOWER" if u.cls == "tower" else "CORE"
+	return "TARGET"
+
+
 func _player_cast(k: int, vec: Vector2) -> void:
 	if player == null or not player.alive:
 		return
-	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
-	var dir: Vector2 = _dir_from_aim(vec)
-	var tp: Vector2 = player.pos + dir * (float(sk.get("range", 60.0)) * _aim_aoe_t(sk, vec))
+	var sol: Dictionary = _compute_aim(k, vec)
+	var dir: Vector2 = sol.dir
+	var tp: Vector2 = sol.tp
 	if not _cast_skill(player, k, dir, tp):
 		skill_flash[k] = 0.25
 
 
-func _toggle_target_mode() -> void:
-	if player == null:
-		return
-	player.target_mode = 1 - player.target_mode
-	atk_flash = 0.3
-	_add_ftext(player.pos + Vector2(0.0, -30.0), "FOCUS HERO" if player.target_mode == 1 else "AUTO TARGET", Data.GOLD, 0.9, 1)
+func _skill_key_index(key: int) -> int:
+	if key == KEY_1 or key == KEY_KP_1:
+		return 0
+	if key == KEY_2 or key == KEY_KP_2:
+		return 1
+	if key == KEY_3 or key == KEY_KP_3:
+		return 2
+	return -1
 
 
 func _key_down(key: int) -> void:
+	var sk_idx: int = _skill_key_index(key)
+	if sk_idx >= 0:
+		if state == State.PLAYING and not debug_autoplay and aim_skill < 0 and player != null and player.alive:
+			var l: Dictionary = Data.hud_layout(_vp())
+			var skills_l: Array = l.skills
+			var bpos: Vector2 = skills_l[sk_idx]
+			var press: Vector2 = mouse_pos if mouse_active else bpos
+			_begin_aim(AIM_MOUSE_ID, sk_idx, bpos, press, key)
+		return
 	match key:
 		KEY_F3:
 			debug_overlay = not debug_overlay
-		KEY_ESCAPE, KEY_P:
+		KEY_ESCAPE:
+			if state == State.PLAYING:
+				if aim_skill >= 0:
+					_cancel_aim()
+				else:
+					_set_paused(true)
+			elif state == State.PAUSED:
+				_set_paused(false)
+		KEY_P:
 			if state == State.PLAYING:
 				_set_paused(true)
 			elif state == State.PAUSED:
@@ -477,32 +816,28 @@ func _key_down(key: int) -> void:
 				start_match()
 		KEY_SPACE:
 			if state == State.PLAYING:
-				_toggle_target_mode()
-		KEY_1, KEY_KP_1:
-			_key_cast(0)
-		KEY_2, KEY_KP_2:
-			_key_cast(1)
-		KEY_3, KEY_KP_3:
-			_key_cast(2)
+				if aim_skill >= 0:
+					_cancel_aim()
+				_player_basic_attack()
+		KEY_Q:
+			if state == State.PLAYING:
+				_toggle_attack_pref(1)
+		KEY_E:
+			if state == State.PLAYING:
+				_toggle_attack_pref(2)
 
 
-func _key_cast(k: int) -> void:
-	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+func _key_up(key: int) -> void:
+	var k: int = _skill_key_index(key)
+	if k < 0 or aim_skill != k or aim_key != key:
 		return
-	if player.cd[k] > 0.0:
-		skill_flash[k] = 0.3
-		return
-	var sk: Dictionary = Data.HEROES[player.kind].skills[k]
-	var dir: Vector2 = _dir_from_aim(Vector2.ZERO)
-	var tp: Vector2 = player.pos + dir * (float(sk.get("range", 60.0)) * 0.72)
-	if mouse_active:
-		var mw: Vector2 = _screen_to_world(mouse_pos)
-		var d: Vector2 = mw - player.pos
-		if d.length() > 4.0:
-			dir = d.normalized()
-			tp = mw
-	if not _cast_skill(player, k, dir, tp):
-		skill_flash[k] = 0.25
+	if state == State.PLAYING:
+		if aim_touch == AIM_MOUSE_ID and aim_manual_mouse and _aim_over_cancel(aim_cursor):
+			_cancel_aim()
+		else:
+			_cast_current_aim()
+	else:
+		_clear_aim_state()
 
 
 func _screen_to_world(sp: Vector2) -> Vector2:
@@ -551,19 +886,18 @@ func _update_camera(dt: float) -> void:
 
 
 func _update_vulnerability() -> void:
-	var outer_alive := [false, false]
-	var inner_alive := [false, false]
+	# Towers fall in tier order: 0 (outer) -> 1 (middle) -> 2 (inner) -> core.
+	# A tower is exposed when no lower-tier tower on its team is still alive;
+	# the core unlocks once every tower on its team is down.
+	var lowest := [99, 99]
 	for s in structures:
 		if s.alive and s.cls == "tower":
-			if s.tier == 0:
-				outer_alive[s.team] = true
-			else:
-				inner_alive[s.team] = true
+			lowest[s.team] = mini(lowest[s.team], int(s.tier))
 	for s in structures:
 		if s.cls == "tower":
-			s.vulnerable = (s.tier == 0) or not outer_alive[s.team]
+			s.vulnerable = int(s.tier) <= int(lowest[s.team])
 		elif s.cls == "core":
-			s.vulnerable = not inner_alive[s.team]
+			s.vulnerable = int(lowest[s.team]) == 99
 
 
 func _spawn_wave() -> void:
@@ -589,6 +923,8 @@ func _spawn_wave() -> void:
 			kinds.append("siege")
 		if tl >= 2:
 			kinds.append("melee")
+		if tl >= 3:
+			kinds.append("siege")
 		var dirn: float = 1.0 if team == Data.BLUE else -1.0
 		var base_x: float = 236.0 if team == Data.BLUE else 1696.0
 		var route: Array = route_blue if team == Data.BLUE else route_red
@@ -758,7 +1094,7 @@ func _update_heroes(dt: float) -> void:
 		h.move = Vector2.ZERO
 		if h.is_player and not debug_autoplay:
 			_player_control(h, dt)
-		else:
+		elif not debug_freeze_bots:
 			_bot_control(h, dt)
 		var mv: Vector2 = h.move
 		if mv.length() > 1.0:
@@ -775,7 +1111,7 @@ func _update_heroes(dt: float) -> void:
 			h.face_sign = 1
 		elif h.facing.x < -0.1:
 			h.face_sign = -1
-		if h.atk_cd <= 0.0:
+		if h.atk_cd <= 0.0 and not (h.is_player and not debug_autoplay):
 			_hero_try_attack(h)
 		# fountain + passive regeneration
 		var fdist: float = h.pos.distance_to(h.fountain)
@@ -785,7 +1121,17 @@ func _update_heroes(dt: float) -> void:
 			h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.012 * dt)
 
 
-func _player_control(h, _dt: float) -> void:
+func _player_control(h, dt: float) -> void:
+	_update_player_aim(dt)
+	# A tap that lands during the attack cooldown is buffered once, then fires
+	# as soon as the swing is ready. Nothing swings without a tap.
+	if atk_buffer > 0.0:
+		if aim_skill >= 0:
+			atk_buffer = 0.0
+		else:
+			atk_buffer = maxf(0.0, atk_buffer - dt)
+			if atk_buffer > 0.0 and h.atk_cd <= 0.0:
+				_player_attack_now()
 	var mv: Vector2 = _joy_move()
 	var kb := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -893,7 +1239,7 @@ func _update_minions(dt: float) -> void:
 						_spawn_minion_projectile(m, t, dmg)
 			else:
 				var dir: Vector2 = (t.pos - m.pos) / center_d
-				_move_entity(m, dir * float(m.speed) * (1.0 - float(m.slow_amt)) * dt)
+				_move_entity(m, dir * float(m.speed) * Data.minion_speed_mult(time) * (1.0 - float(m.slow_amt)) * dt)
 				m.facing = dir
 				m.moving = true
 				moved = true
@@ -907,7 +1253,7 @@ func _update_minions(dt: float) -> void:
 				var ln: float = dirw.length()
 				if ln > 1.0:
 					dirw = dirw / ln
-					_move_entity(m, dirw * float(m.speed) * (1.0 - float(m.slow_amt)) * dt)
+					_move_entity(m, dirw * float(m.speed) * Data.minion_speed_mult(time) * (1.0 - float(m.slow_amt)) * dt)
 					m.facing = dirw
 					m.moving = true
 					moved = true
@@ -1145,10 +1491,14 @@ func _add_damage_ftext(tgt, amount: float, color: Color) -> void:
 # combat: attacks, damage, kills, xp, skills
 # ===========================================================================
 func _hero_try_attack(h) -> void:
-	var reach: float = float(Data.HEROES[h.kind].reach)
+	var reach: float = Data.hero_reach(h.kind)
 	var tgt = _pick_attack_target(h, reach)
 	if tgt == null:
 		return
+	_perform_basic_attack(h, tgt, reach)
+
+
+func _perform_basic_attack(h, tgt, reach: float) -> void:
 	h.atk_cd = float(Data.HEROES[h.kind].rate)
 	h.attack_anim_t = 0.18
 	var dv: Vector2 = tgt.pos - h.pos
@@ -1173,6 +1523,124 @@ func _hero_try_attack(h) -> void:
 			"radius": 3.5, "color": Data.TEAM_COLOR[h.team], "core": Color(1.0, 0.97, 0.82) if proj_kind == "arrow" else Color(0.75, 0.95, 1.0),
 			"dead": false, "is_basic": true, "struct_mult": 1.0,
 		})
+
+
+## Manual basic attack targeting for the human player. Default priority is
+## minions, then heroes, then vulnerable structures; the two helper buttons
+## temporarily force a hero or structure for the next swing.
+func _pick_player_attack_target(h, reach: float, pref: int):
+	var max_d: float = reach + 2.0
+	if pref == 1:
+		var hb = null
+		var hbd: float = 1e9
+		for e in heroes:
+			if e.team == h.team or not e.alive:
+				continue
+			var dh: float = e.pos.distance_to(h.pos) - float(e.radius)
+			if dh <= max_d and dh < hbd:
+				hb = e
+				hbd = dh
+		return hb
+	if pref == 2:
+		var sb = null
+		var sbd: float = 1e9
+		for s in structures:
+			if s.team == h.team or not s.alive or not s.vulnerable:
+				continue
+			var ds: float = s.pos.distance_to(h.pos) - float(s.radius)
+			if ds <= max_d and ds < sbd:
+				sb = s
+				sbd = ds
+		return sb
+	var mb = null
+	var mbd: float = 1e9
+	for m in minions:
+		if m.team == h.team or not m.alive:
+			continue
+		var dm: float = m.pos.distance_to(h.pos) - float(m.radius)
+		if dm <= max_d and dm < mbd:
+			mb = m
+			mbd = dm
+	if mb != null:
+		return mb
+	for e in heroes:
+		if e.team == h.team or not e.alive:
+			continue
+		var d: float = e.pos.distance_to(h.pos) - float(e.radius)
+		if d <= max_d and d < mbd:
+			mb = e
+			mbd = d
+	if mb != null:
+		return mb
+	for s in structures:
+		if s.team == h.team or not s.alive or not s.vulnerable:
+			continue
+		var ds2: float = s.pos.distance_to(h.pos) - float(s.radius)
+		if ds2 <= max_d and ds2 < mbd:
+			mb = s
+			mbd = ds2
+	return mb
+
+
+func _toggle_attack_pref(pref: int) -> void:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return
+	if aim_skill >= 0:
+		return
+	if int(player.attack_pref) == pref:
+		player.attack_pref = 0
+		pref_flash = 0.24
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "TARGET: DEFAULT", Data.UI_DIM, 0.85, 1)
+	else:
+		player.attack_pref = pref
+		pref_flash = 0.3
+		atk_flash = 0.16
+		atk_flash_ok = true
+		var label: String = "HERO" if pref == 1 else "STRUCTURE"
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "NEXT HIT: %s" % label, Data.GOLD, 0.9, 1)
+
+
+func _player_basic_attack() -> bool:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return false
+	if float(player.atk_cd) > 0.0:
+		# Buffer one follow-up tap so rapid taps feel responsive without ever
+		# turning into a held / automatic attack.
+		atk_buffer = ATK_BUFFER_TIME
+		atk_flash = 0.14
+		atk_flash_ok = true
+		return false
+	return _player_attack_now()
+
+
+func _player_attack_now() -> bool:
+	if state != State.PLAYING or player == null or not player.alive:
+		atk_buffer = 0.0
+		return false
+	var pref: int = int(player.attack_pref)
+	var reach: float = Data.hero_reach(player.kind)
+	var tgt = _pick_player_attack_target(player, reach, pref)
+	if tgt == null:
+		atk_buffer = 0.0
+		atk_flash = 0.24
+		atk_flash_ok = false
+		if atk_msg_cd <= 0.0:
+			atk_msg_cd = 0.75
+			var msg: String = "NO TARGET IN RANGE"
+			if pref == 1:
+				msg = "NO ENEMY HERO IN RANGE"
+			elif pref == 2:
+				msg = "NO TOWER IN RANGE"
+			_add_ftext(player.pos + Vector2(0.0, -34.0), msg, Data.UI_DIM, 0.75, 1)
+		return false
+	_perform_basic_attack(player, tgt, reach)
+	atk_buffer = 0.0
+	atk_flash = 0.22
+	atk_flash_ok = true
+	if pref != 0:
+		player.attack_pref = 0
+		pref_flash = 0.22
+	return true
 
 
 func _pick_attack_target(h, reach: float):
@@ -1295,6 +1763,12 @@ func _kill_entity(victim, killer) -> void:
 		victim.shield = 0.0
 		victim.target = null
 		victim.move = Vector2.ZERO
+		if victim.is_player:
+			_clear_aim_state()
+			atk_buffer = 0.0
+			joy_active = false
+			joy_touch = -1
+			joy_vec = Vector2.ZERO
 		team_kills[1 - victim.team] += 1
 		var credit = killer
 		if credit == null or credit.cls != "hero" or credit.team == victim.team:
@@ -1690,7 +2164,7 @@ func _bot_can_siege(h, s) -> bool:
 
 func _bot_siege_pos(h, e) -> Vector2:
 	var dirx: float = 1.0 if e.team == Data.RED else -1.0
-	var reach: float = float(Data.HEROES[h.kind].reach)
+	var reach: float = Data.hero_reach(h.kind)
 	var tx: float = e.pos.x - dirx * (reach + 15.0)
 	return Vector2(tx, _lane_y_at(tx))
 
@@ -1810,7 +2284,7 @@ func _bot_control(h, dt: float) -> void:
 
 	var front = _enemy_front_structure(h.team)
 	var can_siege: bool = front != null and _bot_can_siege(h, front)
-	var reach: float = float(Data.HEROES[h.kind].reach)
+	var reach: float = Data.hero_reach(h.kind)
 	var front_d: float = front.pos.distance_to(h.pos) - float(front.radius) if front != null else 9999.0
 	var front_in_reach: bool = front != null and front_d <= reach + 2.0
 	var front_low: bool = front != null and float(front.hp) / float(front.max_hp) < 0.28

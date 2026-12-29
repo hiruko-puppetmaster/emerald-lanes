@@ -41,38 +41,97 @@ const LANE_POINTS := [
 	Vector2(1520.0, 180.0), Vector2(1692.0, 180.0), Vector2(1744.0, 190.0),
 ]
 # Waypoints minions follow (blue direction; red uses the reversed list with an exit step).
+# The route weaves around all three towers on each side: above the inner tower,
+# below the middle tower and below the outer tower, so it stays clear of every
+# tower body while keeping the base-to-mid trip at ~16 s.
 const MINION_ROUTE := [
-	Vector2(262.0, 184.0), Vector2(330.0, 180.0),
-	Vector2(362.0, 153.0), Vector2(442.0, 153.0), Vector2(480.0, 178.0),
-	Vector2(574.0, 207.0), Vector2(666.0, 207.0), Vector2(704.0, 176.0),
-	Vector2(770.0, 166.0), Vector2(960.0, 198.0), Vector2(1150.0, 166.0),
-	Vector2(1246.0, 152.0), Vector2(1354.0, 152.0), Vector2(1392.0, 180.0),
-	Vector2(1476.0, 207.0), Vector2(1564.0, 207.0), Vector2(1610.0, 188.0),
-	Vector2(1650.0, 184.0), Vector2(1700.0, 184.0),
+	Vector2(258.0, 184.0), Vector2(330.0, 176.0),
+	Vector2(364.0, 153.0), Vector2(440.0, 153.0), Vector2(480.0, 178.0),
+	Vector2(508.0, 205.0), Vector2(524.0, 206.0), Vector2(600.0, 206.0),
+	Vector2(668.0, 200.0), Vector2(792.0, 198.0), Vector2(960.0, 198.0),
+	Vector2(1128.0, 198.0), Vector2(1252.0, 200.0), Vector2(1320.0, 206.0),
+	Vector2(1396.0, 206.0), Vector2(1412.0, 205.0), Vector2(1440.0, 178.0),
+	Vector2(1480.0, 153.0), Vector2(1556.0, 153.0), Vector2(1590.0, 176.0),
+	Vector2(1662.0, 184.0),
 ]
 const WALK_LANE_HALF := 47.0
 const WALK_Y_MIN := 112.0
 const WALK_Y_MAX := 248.0
 
-const WAVE_INTERVAL := 18.0
-const FIRST_WAVE_DELAY := 1.0
+# --- minion waves ---
+# Waves spawn every 30 s starting at 0:10 (0:40, 1:10, ...). Base minion speeds
+# put a wave in mid lane about 16 s after spawning (melee/caster 46 px/s along
+# the ~750 px half-route); siege engines are slower. This lane is the only lane
+# in the prototype, so there are no side-lane travel times to configure.
+# Speed keeps the same 30 s spawn timer for the whole match: a small ramp each
+# minute plus a chunkier boost at 12:00, capped at +60%.
+const WAVE_INTERVAL := 30.0
+const FIRST_WAVE_DELAY := 10.0
+const MINION_SPEED_RAMP_PER_MIN := 0.015
+const MINION_SPEED_BOOST_TIME := 720.0
+const MINION_SPEED_BOOST := 0.15
+const MINION_SPEED_MAX_MULT := 1.6
 
-# --- structures (outer tower index 0/3, inner 1/4, core 2/5) ---
+# --- structures (3 towers per team: tier 0 outer, tier 1 middle, tier 2 inner, then core) ---
+# Blue structures are listed core -> inner -> middle -> outer, red outer -> middle -> inner -> core.
+# Outer towers sit on the sloped lane centre (y = 170.67 at x = 720 / 1200).
 const STRUCTURES := [
 	{"team": 0, "cls": "core", "pos": Vector2(176.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
-	{"team": 0, "cls": "tower", "pos": Vector2(400.0, 180.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "cls": "tower", "pos": Vector2(620.0, 180.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 1, "cls": "tower", "pos": Vector2(1300.0, 180.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "tower", "pos": Vector2(1520.0, 180.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 0, "cls": "tower", "pos": Vector2(400.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "cls": "tower", "pos": Vector2(560.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "cls": "tower", "pos": Vector2(720.0, 170.6667), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 1, "cls": "tower", "pos": Vector2(1200.0, 170.6667), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "cls": "tower", "pos": Vector2(1360.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "cls": "tower", "pos": Vector2(1520.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 116.0, "rate": 0.85, "sprite_row": 2},
 	{"team": 1, "cls": "core", "pos": Vector2(1744.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
 ]
+
+# --- hero roles and attack ranges ---
+# Range bands are stored in lane range units: 1 range unit = 24 px. Each band
+# is an inclusive [min, max] Vector2. "basic" is the standard basic-attack band;
+# "enhanced" is the enhanced / ranged-state band used by skills and enhanced
+# passives (Support instead has a second standard "ranged" band).
+const RANGE_UNIT := 24.0
+const ROLE_LIST := ["tank", "fighter", "assassin", "mage", "marksman", "support"]
+const ROLE_RANGES := {
+	"tank": {
+		"label": "TANK",
+		"basic": Vector2(1.4, 3.5), "basic_label": "STANDARD MELEE",
+		"enhanced": Vector2(4.5, 4.9), "enhanced_label": "RANGED/ENHANCED FORMS",
+	},
+	"fighter": {
+		"label": "FIGHTER",
+		"basic": Vector2(1.4, 3.8), "basic_label": "STANDARD MELEE",
+		"enhanced": Vector2(4.0, 5.0), "enhanced_label": "ENHANCED/RANGED STATES",
+	},
+	"assassin": {
+		"label": "ASSASSIN",
+		"basic": Vector2(1.4, 3.8), "basic_label": "STANDARD MELEE",
+		"enhanced": Vector2(4.0, 4.5), "enhanced_label": "RANGED/HYBRID FORMS",
+	},
+	"mage": {
+		"label": "MAGE",
+		"basic": Vector2(3.8, 5.0), "basic_label": "STANDARD BASIC ATTACKS",
+		"enhanced": Vector2(5.5, 5.5), "enhanced_label": "ENHANCED PASSIVE",
+	},
+	"marksman": {
+		"label": "MARKSMAN",
+		"basic": Vector2(4.2, 5.3), "basic_label": "STANDARD BASIC ATTACKS",
+		"enhanced": Vector2(6.0, 7.1), "enhanced_label": "ENHANCED PASSIVES/SKILLS",
+	},
+	"support": {
+		"label": "SUPPORT",
+		"basic": Vector2(2.8, 3.2), "basic_label": "MELEE",
+		"ranged": Vector2(4.1, 4.9), "ranged_label": "RANGED",
+	},
+}
 
 # --- heroes ---
 const HERO_LIST := ["bramble", "ember", "tide"]
 const HEROES := {
 	"bramble": {
-		"name": "BRAMBLE", "title": "LEAF ARCHER", "row": 0, "color": Color(0.43, 0.88, 0.42),
-		"hp": 550.0, "hp_lvl": 76.0, "atk": 27.0, "atk_lvl": 4.4, "reach": 110.0, "rate": 0.66,
+		"name": "BRAMBLE", "title": "LEAF ARCHER", "role": "marksman", "row": 0, "color": Color(0.43, 0.88, 0.42),
+		"hp": 550.0, "hp_lvl": 76.0, "atk": 27.0, "atk_lvl": 4.4, "reach": 110.0, "reach_enh": 160.0, "rate": 0.66,
 		"speed": 88.0, "proj": "arrow", "radius": 7.0,
 		"bot": {"engage": 112.0, "retreat": 0.30, "skill_range": 150.0},
 		"skills": [
@@ -82,8 +141,8 @@ const HEROES := {
 		],
 	},
 	"ember": {
-		"name": "EMBER", "title": "FLAME BRAWLER", "row": 1, "color": Color(1.0, 0.48, 0.29),
-		"hp": 680.0, "hp_lvl": 94.0, "atk": 31.0, "atk_lvl": 5.0, "reach": 34.0, "rate": 0.62,
+		"name": "EMBER", "title": "FLAME BRAWLER", "role": "fighter", "row": 1, "color": Color(1.0, 0.48, 0.29),
+		"hp": 680.0, "hp_lvl": 94.0, "atk": 31.0, "atk_lvl": 5.0, "reach": 34.0, "reach_enh": 108.0, "rate": 0.62,
 		"speed": 92.0, "proj": "", "radius": 7.0,
 		"bot": {"engage": 46.0, "retreat": 0.30, "skill_range": 56.0},
 		"skills": [
@@ -93,8 +152,8 @@ const HEROES := {
 		],
 	},
 	"tide": {
-		"name": "TIDE", "title": "TIDE MAGE", "row": 2, "color": Color(0.33, 0.72, 0.96),
-		"hp": 590.0, "hp_lvl": 82.0, "atk": 24.0, "atk_lvl": 4.0, "reach": 104.0, "rate": 0.72,
+		"name": "TIDE", "title": "TIDE MAGE", "role": "mage", "row": 2, "color": Color(0.33, 0.72, 0.96),
+		"hp": 590.0, "hp_lvl": 82.0, "atk": 24.0, "atk_lvl": 4.0, "reach": 104.0, "reach_enh": 132.0, "rate": 0.72,
 		"speed": 86.0, "proj": "orb", "radius": 7.0,
 		"bot": {"engage": 104.0, "retreat": 0.34, "skill_range": 140.0},
 		"skills": [
@@ -111,6 +170,58 @@ const MINIONS := {
 	"caster": {"hp": 160.0, "dmg": 19.0, "reach": 64.0, "aggro": 74.0, "rate": 1.25, "speed": 46.0, "radius": 5.0, "gold": 18, "xp": 22, "proj": "minion_orb", "sheet_row": 1, "struct_mult": 1.0},
 	"siege": {"hp": 500.0, "dmg": 30.0, "reach": 82.0, "aggro": 92.0, "rate": 1.5, "speed": 38.0, "radius": 8.0, "gold": 50, "xp": 55, "proj": "siege_orb", "sheet_row": 0, "struct_mult": 1.5},
 }
+
+
+## Inclusive range band in lane range units (1 unit = 24 px) for `role` and
+## `band` ("basic", "enhanced" or "ranged"). Returns Vector2.ZERO if absent.
+static func role_band_units(role: String, band: String = "basic") -> Vector2:
+	if not ROLE_RANGES.has(role):
+		return Vector2.ZERO
+	var rd: Dictionary = ROLE_RANGES[role]
+	if rd.has(band):
+		return rd[band]
+	return Vector2.ZERO
+
+
+## Inclusive range band converted to world pixels.
+static func role_band_px(role: String, band: String = "basic") -> Vector2:
+	return role_band_units(role, band) * RANGE_UNIT
+
+
+static func role_band_label(role: String, band: String = "basic") -> String:
+	if not ROLE_RANGES.has(role):
+		return ""
+	var rd: Dictionary = ROLE_RANGES[role]
+	return str(rd.get(band + "_label", ""))
+
+
+static func hero_role(kind: String) -> String:
+	return str(HEROES[kind].get("role", "fighter"))
+
+
+static func hero_role_label(kind: String) -> String:
+	var role: String = hero_role(kind)
+	return str(ROLE_RANGES[role].label) if ROLE_RANGES.has(role) else role.to_upper()
+
+
+## Basic attack reach in pixels, or the enhanced reach when `enhanced` is true.
+static func hero_reach(kind: String, enhanced: bool = false) -> float:
+	var hd: Dictionary = HEROES[kind]
+	if enhanced and hd.has("reach_enh"):
+		return float(hd.reach_enh)
+	return float(hd.reach)
+
+
+static func hero_reach_units(kind: String, enhanced: bool = false) -> float:
+	return hero_reach(kind, enhanced) / RANGE_UNIT
+
+
+## Compact range readout for HUD/debug, e.g. "4.6/6.7U".
+static func hero_range_text(kind: String, enhanced: bool = true) -> String:
+	var s: String = "%.1f" % hero_reach_units(kind, false)
+	if enhanced and HEROES[kind].has("reach_enh"):
+		s += "/%.1f" % hero_reach_units(kind, true)
+	return s + "U"
 
 
 static func xp_needed(level: int) -> float:
@@ -131,20 +242,49 @@ static func respawn_time(level: int) -> float:
 	return 5.0 + 1.9 * float(level)
 
 
+## Global minion movement multiplier at match time `t` (seconds). Starts at 1.0x
+## (mid-lane arrival ~16.1 s), ramps 1.5% per minute and gets an extra +15% at
+## 12:00, capped at 1.6x. Wave spawn timing is independent of this value.
+static func minion_speed_mult(t: float) -> float:
+	var m: float = 1.0 + MINION_SPEED_RAMP_PER_MIN * maxf(0.0, t) / 60.0
+	if t >= MINION_SPEED_BOOST_TIME:
+		m += MINION_SPEED_BOOST
+	return minf(m, MINION_SPEED_MAX_MULT)
+
+
 ## Shared HUD layout in logical viewport coordinates (also used for touch hit-tests).
+## Top-left: minimap + hero card. Top-centre: clock + team kills. Top-right: gold/KDA
+## with the pause button fused to its right edge. Bottom-left: fixed joystick.
+## Bottom-right: sword button with three skills arcing around it and the hero /
+## structure target helpers tucked beside it. All coordinates are logical pixels
+## and fit both 480x270 (16:9) and 600x270 (20:9).
 static func hud_layout(vp: Vector2) -> Dictionary:
 	var w: float = vp.x
 	var h: float = vp.y
-	var atk := Vector2(w - 46.0, h - 46.0)
-	var skills := [atk + Vector2(-68.0, -2.0), atk + Vector2(-52.0, -48.0), atk + Vector2(-8.0, -66.0)]
+	var atk := Vector2(w - 52.0, h - 50.0)
+	var skills := [atk + Vector2(-62.0, 21.0), atk + Vector2(-55.0, -34.0), atk + Vector2(4.0, -65.0)]
 	return {
+		"minimap": Rect2(4.0, 4.0, 126.0, 28.0),
+		"hero_card": Rect2(4.0, 35.0, 126.0, 40.0),
+		"score": Rect2(round(w * 0.5 - 66.0), 4.0, 132.0, 30.0),
+		"info": Rect2(w - 104.0, 4.0, 76.0, 30.0),
+		"pause": Rect2(w - 28.0, 4.0, 24.0, 30.0),
+		"joy": Vector2(54.0, h - 54.0),
+		"joy_r": 40.0,
+		"joy_knob": 18.0,
+		"joy_travel": 23.0,
 		"atk": atk,
+		"atk_r": 28.0,
 		"skills": skills,
-		"atk_r": 24.0,
-		"skill_r": 18.0,
-		"start": Rect2(w * 0.5 - 64.0, h * 0.635, 128.0, 28.0),
+		"skill_r": 21.0,
+		"helmet": atk + Vector2(-28.0, 32.0),
+		"helmet_r": 12.0,
+		"tower": atk + Vector2(29.0, -33.0),
+		"tower_r": 12.0,
+		"cancel": Vector2(w - 48.0, 84.0),
+		"cancel_r": 22.0,
+		"start": Rect2(w * 0.5 - 64.0, h * 0.645, 128.0, 28.0),
 		"resume": Rect2(w * 0.5 - 58.0, h * 0.5 + 4.0, 116.0, 24.0),
 		"restart": Rect2(w * 0.5 - 58.0, h * 0.5 + 34.0, 116.0, 24.0),
 		"again": Rect2(w * 0.5 - 64.0, h * 0.67, 128.0, 28.0),
-		"pause": Rect2(w - 28.0, 40.0, 22.0, 22.0),
 	}

@@ -507,11 +507,39 @@ static func _draw_aim(ci: CanvasItem, g) -> void:
 	var h = g.player
 	var k: int = g.aim_skill
 	var sk: Dictionary = Data.HEROES[h.kind].skills[k]
-	var vec: Vector2 = g.aim_vec
-	var dir: Vector2 = g._dir_from_aim(vec)
-	var tp: Vector2 = h.pos + dir * (float(sk.get("range", 60.0)) * g._aim_aoe_t(sk, vec))
+	# Assisted aim resolves the direction / landing point against the tracked
+	# enemy (with movement lead); free aim uses the raw drag vector.
+	var sol: Dictionary = g._compute_aim(k, g.aim_vec)
+	var dir: Vector2 = sol.dir
+	var tp: Vector2 = sol.tp
 	var col: Color = sk.color
 	var stype: String = sk.type
+	# Target reticle while auto-aim has a lock (never shown during free aim).
+	if g.assist_target != null and not g.aim_manual and not g.aim_manual_mouse and (stype == "line" or stype == "dash" or stype == "slash" or stype == "aoe"):
+		var tgt = g.assist_target
+		if tgt != null and tgt.alive:
+			var tc0: Vector2 = tgt.pos + g._aim_offset(tgt)
+			var pulse: float = 0.5 + 0.5 * sin(g.time * 9.0)
+			var rr: float = float(tgt.radius) + 11.0 + pulse * 2.0
+			var rot: float = g.time * 1.6
+			ci.draw_arc(tc0, rr, 0.0, TAU, 26, Color(0.03, 0.05, 0.09, 0.55), 4.0)
+			for i in range(4):
+				var a0: float = rot + float(i) * PI * 0.5 - 0.42
+				ci.draw_arc(tc0, rr, a0, a0 + 0.84, 7, Color(0.03, 0.05, 0.09, 0.85), 4.5)
+				ci.draw_arc(tc0, rr, a0 + 0.06, a0 + 0.78, 7, Color(1.0, 0.9, 0.5, 0.98), 2.0)
+			# small diamond ticks at the cardinals
+			var tick_col := Color(1.0, 0.86, 0.4, 0.9)
+			for i in range(4):
+				var a1: float = -rot * 0.5 + float(i) * PI * 0.5
+				var dv: Vector2 = Vector2(cos(a1), sin(a1))
+				ci.draw_line(tc0 + dv * (rr + 2.0), tc0 + dv * (rr + 5.0), tick_col, 1.5)
+			# predicted lead point (only when the target is actually moving)
+			var sp: Vector2 = g._assist_predicted_point(k, tgt)
+			if sp.distance_to(tgt.pos) > 4.0:
+				var pc: Vector2 = sp + g._aim_offset(tgt)
+				var dcol := Color(1.0, 0.9, 0.5, 0.95)
+				ci.draw_colored_polygon(PackedVector2Array([pc + Vector2(0, -4), pc + Vector2(4, 0), pc + Vector2(0, 4), pc + Vector2(-4, 0)]), Color(0.03, 0.05, 0.09, 0.75))
+				ci.draw_polyline(PackedVector2Array([pc + Vector2(0, -3.5), pc + Vector2(3.5, 0), pc + Vector2(0, 3.5), pc + Vector2(-3.5, 0), pc + Vector2(0, -3.5)]), dcol, 1.25)
 	if stype == "line":
 		var length: float = float(sk.range)
 		var half_w: float = float(sk.width) * 0.5
@@ -651,7 +679,11 @@ static func _draw_debug(ci: CanvasItem, g) -> void:
 		if not h.alive:
 			continue
 		_draw_ring_px(ci, h.pos, float(h.radius), 1.0, Color(1, 1, 1, 0.65), 12)
-		ci.draw_arc(h.pos, float(Data.HEROES[h.kind].reach), 0.0, TAU, 36, Color(1, 1, 1, 0.32), 1.0)
+		var basic_r: float = Data.hero_reach(h.kind)
+		var enh_r: float = Data.hero_reach(h.kind, true)
+		ci.draw_arc(h.pos, basic_r, 0.0, TAU, 36, Color(1, 1, 1, 0.32), 1.0)
+		if enh_r > basic_r + 0.5:
+			_dashed_circle(ci, h.pos, enh_r, Color(1.0, 0.86, 0.46, 0.26), 1.0, 36, 0.5)
 		var s2: String = "%s %s %d%%" % ["P" if h.is_player else "B", str(h.ai_state).to_upper(), int(round(100.0 * float(h.hp) / float(h.max_hp)))]
 		Art.text(ci, s2, h.pos + Vector2(0.0, -46.0), Color(0.85, 1.0, 0.85, 0.95), 1, 1, true)
 		if h.target != null and h.target.alive:

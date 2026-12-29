@@ -18,6 +18,7 @@ import pixlib  # noqa: E402
 import sprites  # noqa: E402
 import heroes_draft  # noqa: E402
 import gen_bg  # noqa: E402
+import ui_icons  # noqa: E402
 
 
 def png_bytes(img, rgb=False):
@@ -56,6 +57,8 @@ def main():
     art["structures"] = (sprites.build_structures_sheet(), False)
     art["clouds"] = (sprites.build_clouds(), False)
     art["bg"] = (gen_bg.build_bg(), True)
+    for name, (img, rgb) in ui_icons.build_ui_icons().items():
+        art[name] = (img, rgb)
 
     b64 = {}
     preview = os.path.join(HERE, "preview")
@@ -82,7 +85,7 @@ def main():
         f.write("# Original pixel art for Emerald Lanes, embedded as base64 PNG.\n")
         f.write("extends RefCounted\n\n")
         f.write("const ART_B64 := {\n")
-        for name in ("bg", "heroes", "minions", "siege", "structures", "clouds"):
+        for name in ("bg", "heroes", "minions", "siege", "structures", "clouds", "ui_skills", "ui_sword", "ui_misc"):
             f.write('\t"%s": "%s",\n' % (name, b64[name]))
         f.write("}\n")
     print("wrote", out, os.path.getsize(out), "bytes in %.1fs" % (time.time() - t0))

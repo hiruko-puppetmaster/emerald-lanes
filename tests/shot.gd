@@ -56,6 +56,12 @@ func _advance(seconds: float) -> void:
 				g.skill_flash[k] = maxf(0.0, float(g.skill_flash[k]) - dt)
 		if float(g.atk_flash) > 0.0:
 			g.atk_flash = maxf(0.0, float(g.atk_flash) - dt)
+		if float(g.pref_flash) > 0.0:
+			g.pref_flash = maxf(0.0, float(g.pref_flash) - dt)
+		if float(g.cancel_flash) > 0.0:
+			g.cancel_flash = maxf(0.0, float(g.cancel_flash) - dt)
+		if float(g.atk_msg_cd) > 0.0:
+			g.atk_msg_cd = maxf(0.0, float(g.atk_msg_cd) - dt)
 		g._update_camera(dt)
 
 
@@ -97,31 +103,63 @@ func _run() -> void:
 				_advance_until_time(float(times[i]))
 				await _shot("t%03d" % int(round(float(times[i]))))
 		"aim":
+			# Real human-control path (no autoplay): walk the hero to the lane,
+			# stage an enemy in range, then exercise assisted aim, free aim,
+			# the cancel hover, target preference and movement.
 			g.start_match()
-			_advance(9.0)
-			var l: Dictionary = g.Data.hud_layout(g._vp())
-			var skills: Array = l.skills
 			g.joy_active = true
 			g.joy_touch = 0
-			g.joy_origin = Vector2(72.0, g._vp().y - 52.0)
-			g.joy_vec = Vector2(0.8, -0.35)
-			g.aim_touch = 1
-			g.aim_skill = 0
-			g.aim_btn_pos = skills[0]
-			g.aim_vec = Vector2(44.0, -14.0)
-			_advance(0.4)
+			g.joy_vec = Vector2(1.0, 0.0)
+			_advance(8.2)
+			g.joy_vec = Vector2.ZERO
+			var foe = g.heroes[3]
+			if foe.alive and g.player.alive:
+				var side: float = 1.0 if int(foe.id) % 2 == 0 else -1.0
+				foe.pos = g.player.pos + Vector2(78.0, 3.0 * side)
+				foe.facing = Vector2(-1.0, 0.0)
+			_advance(0.35)
+			var l: Dictionary = g.Data.hud_layout(g._vp())
+			var skills: Array = l.skills
+			var sb: Vector2 = skills[0]
+			g._begin_aim(1, 0, sb, sb)
+			_advance(0.3)
 			await _shot("line")
-			g.aim_skill = 2
-			g.aim_btn_pos = skills[2]
-			g.aim_vec = Vector2(22.0, 26.0)
-			_advance(0.25)
+			# drag away from the press point -> free aim, reticle disappears
+			g._touch_move(1, sb + Vector2(46.0, -18.0))
+			_advance(0.2)
+			await _shot("manual")
+			# drag onto the cancel control -> hover highlight
+			var cc: Vector2 = l.cancel
+			g._touch_move(1, cc)
+			_advance(0.2)
+			await _shot("cancel")
+			g._touch_up(1, cc)
+			_advance(0.08)
+			# second skill: assisted AoE preview, then cancel with the button
+			g.player.cd = [0.0, 0.0, 0.0]
+			var sb3: Vector2 = skills[2]
+			g._begin_aim(1, 2, sb3, sb3)
+			_advance(0.3)
 			await _shot("aoe")
-			g.joy_vec = Vector2(-0.9, 0.2)
-			g.aim_skill = -1
-			g.aim_touch = -1
-			g.aim_vec = Vector2.ZERO
+			g._touch_up(1, cc)
+			_advance(0.08)
+			# target preference banner + helper active state
+			g._toggle_attack_pref(1)
+			_advance(0.06)
+			await _shot("pref")
+			g._toggle_attack_pref(1)
+			# movement with the fixed joystick displaced
+			g.joy_vec = Vector2(-0.82, 0.3)
 			_advance(0.3)
 			await _shot("move")
+			g.joy_active = false
+			g.joy_vec = Vector2.ZERO
+			# cooldown view: cast skill 0 and let the cooldown sweep show
+			g._begin_aim(1, 0, sb, sb)
+			_advance(0.1)
+			g._touch_up(1, sb)
+			_advance(1.2)
+			await _shot("cooldown")
 		"pause":
 			g.start_match()
 			_advance(24.0)
