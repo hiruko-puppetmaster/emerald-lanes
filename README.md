@@ -21,22 +21,38 @@ GBA-style palette, original heroes, original sprites, zero third-party assets, z
   per-frame `TIME` animation, so they never shimmer while the camera scrolls.
 - **Complete 1-lane match loop** — minion waves (melee / caster / siege) every 30 s from 0:10 with mid-lane arrival
   in ~16 s and a late-game speed ramp that boosts at 12:00, **three towers per team** with outer → middle → inner →
-  core vulnerability, hero levels 1–9, gold bounties, KDA tracking, respawn timers, fountain healing, out-of-combat
+  core vulnerability, hero levels 1–15, gold bounties, KDA tracking, respawn timers, fountain healing, out-of-combat
   regeneration, and a victory / defeat result screen with match stats.
+- **MLBB-style skill leveling** — every hero level grants one skill point (15 at level 15). Skills 1 and 2 hold up
+  to 6 ranks each and are both learnable from level 1; the ultimate holds 3 ranks, unlocked at hero levels 4, 8 and
+  12, so the caps add up to exactly 15. A fresh manual player starts at level 1 with one banked point and all three
+  skills locked behind padlocks; pulsing green `+` badges mark every skill that can be ranked right now, rank pips
+  sit under each skill, and upgrading flashes a gold ring (`THORN SHOT RANK 2`). Rank up with the `+` badges or
+  `4`/`5`/`6`; the `AUTO ON/OFF` pill (or `T`) hands spending to an MLBB-style priority plan (S1, S2, S1, ult, max
+  S1 at level 7, ult at 8, second skill to 15). Bots and the debug-autoplay player auto-level. Damage, shields and
+  heals come from per-rank tables, so skill power depends on rank, not directly on hero level.
 - **3 original heroes, 3 aimed skills each, role-based attack ranges** — Bramble (Marksman), Ember (Fighter) and
   Tide (Mage) draw their reach from a six-role range table (Tank, Fighter, Assassin, Mage, Marksman, Support) with
   standard and enhanced/ranged bands in lane range units (1 U = 24 px). Line skillshots, dashes with shields,
-  delayed AoE blasts, self-AoE novas, heals and slows.
+  delayed AoE blasts, self-AoE novas, heals and slows. Tapping the sword (or `Space`) flashes a translucent cyan
+  **basic-attack range circle** at the hero's role-based reach (Bramble 110 px, Ember 34 px, Tide 104 px) for
+  0.65 s.
 - **Bots that actually play the lane** — they farm waves, trade with heroes, retreat to the fountain at low health,
   respect enemy tower range, siege with minion waves (or after an ace) and prioritise structures when a wave is
-  crashing.
-- **Reference-style battle HUD** — compact top-left minimap and hero card (portrait, name, `LV n`, HP bar with
-  `HP x/y pct%`, yellow XP bar), top-centre clock and `BLUE n VS n RED` scoreboard, top-right gold and `KDA` panel
-  with the pause `II` button attached, a docked bottom-left joystick, and a bottom-right arc of three original
-  pixel-art skill buttons around a big sword button.
+  crashing. They spend skill points automatically along the priority plan and never cast a locked skill.
+- **Free lane movement and a calm camera** — the whole lane band is walkable, including the grass above and below
+  the lane strip; the winding river blocks movement except across the wooden bridge deck. During play the camera
+  follows the hero only horizontally (y is locked on the lane centre, alive or dead), so walking onto grass or across
+  the bridge never bobs or shakes the screen.
+- **Reference-style battle HUD, thumb-friendly** — compact top-left minimap, hero card (portrait, name, `LV n`, HP
+  bar with `HP x/y pct%`, yellow XP bar) and a `POINTS n` / `AUTO` skill strip; top-centre clock and
+  `BLUE n VS n RED` scoreboard; top-right gold and `KDA` panel with the pause `II` button attached. The joystick,
+  sword, helper buttons, skill arc and cancel control are pulled inward from the screen corners so both thumbs reach
+  them on 16:9 and 20:9 phones, and the free bottom-centre gap holds the aim pill, preference banner and tutorial.
 - **Manual basic attack, no auto-fire** — one tap on the sword button (or `Space`) makes one attack. Default target
   priority is enemy minion → enemy hero → vulnerable structure. The small helmet and tower buttons beside the sword
-  arm a one-shot hero or structure preference for the next swing, and each has a clear miss message.
+  arm a one-shot hero or structure preference for the next swing, and each has a clear miss message. Every accepted
+  sword tap (hit, whiff or cooldown-buffered) shows the basic-attack range circle around the hero.
 - **Assisted skill aiming with free-aim override and cancel** — press or hold a skill and it locks onto and tracks the
   best enemy hero or minion, leading moving targets. Drag more than 11 px from the press point to take over manually.
   A red `X CANCEL` control, a second finger, `Esc` or right-click cancels a cast without spending its cooldown.
@@ -52,6 +68,8 @@ GBA-style palette, original heroes, original sprites, zero third-party assets, z
 | ![Gameplay](docs/gameplay.png) | ![Menu](docs/menu.png) |
 | Assisted skill aiming (lock reticle on a hero) | Dragging onto the cancel control |
 | ![Assisted aiming](docs/aiming.png) | ![Cancel control](docs/cancel.png) |
+| Basic-attack range circle after a sword tap (Bramble, 110 px) | Skill leveling: padlocks, `+` badges, `POINTS` / `AUTO` |
+| ![Basic-attack range circle](docs/range.png) | ![Skill leveling](docs/leveling.png) |
 
 ![Result](docs/result.png)
 
@@ -73,18 +91,83 @@ editor with the `Android` preset.
 
 | Action | Touch | Keyboard / mouse |
 | --- | --- | --- |
-| Move | Hold and drag the docked joystick in the bottom-left corner (a touch within 56 px of its centre grabs it) | `WASD` / arrow keys |
-| Basic attack (manual) | Tap the big sword button in the bottom-right corner. One tap = one swing, holding does nothing extra; a tap during the last 0.32 s of the cooldown is buffered once | `Space` |
+| Move | Hold and drag the joystick in the bottom-left (pulled 88 px in from the left and 72 px up from the bottom; a touch within 56 px of its centre grabs it). Walk on the lane, on the grass above/below it, and across the bridge deck | `WASD` / arrow keys |
+| Basic attack (manual) | Tap the big sword button in the bottom-right (pulled 88 px in from the right and 72 px up from the bottom). One tap = one swing, holding does nothing extra; a tap during the last 0.32 s of the cooldown is buffered once. Every accepted tap flashes the role-based attack range circle for 0.65 s | `Space` (also flashes the range circle) |
 | Choose next-hit target | Helmet button (bottom-left of the sword): next swing prioritises the nearest enemy hero in reach. Tower button (top-right of the sword): next swing prioritises the nearest vulnerable enemy structure in reach. Tap the active helper again to clear it | `Q` (hero), `E` (structure) |
-| Cast a skill | Tap or hold skill `1` / `2` / `3` for assisted aim; release to cast at the locked target. Drag more than 11 px from the press point to switch to free aim, then release to cast that way | Hold `1` `2` `3` for assisted aim; release to cast. Move the mouse more than 11 px from where the key was pressed to free-aim at the cursor |
-| Cancel a cast | While aiming, release over the red `X` cancel control, or touch a second finger anywhere (a second finger on the sword cancels the skill and attacks instead; pause still pauses) | `Esc`, right-click or `Space` (cancels and attacks) while aiming; releasing over the `X` after free mouse aim also cancels |
+| Learn / rank up a skill | Tap the pulsing green `+` badge on a skill button (shown while a point is banked and the skill can be ranked). With no badge, the skill button itself denies the cast and explains why | `4` `5` `6` (or numpad `4` `5` `6`) |
+| Auto-level toggle | Tap the `POINTS n` / `AUTO` strip under the hero card on the `AUTO OFF` / `AUTO ON` pill | `T` |
+| Cast a skill | Tap or hold a learned skill `1` / `2` / `3` for assisted aim; release to cast at the locked target. Drag more than 11 px from the press point to switch to free aim, then release to cast that way. Unlearned skills show a padlock and are denied without spending a cooldown | Hold `1` `2` `3` for assisted aim; release to cast. Move the mouse more than 11 px from where the key was pressed to free-aim at the cursor |
+| Cancel a cast | While aiming, release over the red `X` cancel control (top-right, pulled in to x = w − 48), or touch a second finger anywhere (a second finger on the sword cancels the skill and attacks instead; pause still pauses) | `Esc`, right-click or `Space` (cancels and attacks) while aiming; releasing over the `X` after free mouse aim also cancels |
 | Pause / resume | `II` button at the top-right, then `RESUME` | `P`; `Esc` cancels an aim first and otherwise pauses / resumes |
 | Restart match | `RESTART` on the pause screen, `PLAY AGAIN` on the result screen | `R` (pause / result), `Enter` (menu / result) |
 | Debug overlay | — | `F3` |
 
 Left clicks on the HUD work exactly like touches on desktop (`emulate_touch_from_mouse`). The `X` cancel control,
-the `1` / `2` / `3` badges and the gold bracket on the scoreboard are drawn in the same original pixel style as the
-rest of the HUD.
+the `1` / `2` / `3` badges, the rank pips / padlocks / `+` badges and the gold bracket on the scoreboard are drawn
+in the same original pixel style as the rest of the HUD.
+
+### Skill leveling (MLBB-style)
+
+- **Points and caps.** Every hero starts at level 1 with 1 skill point and gains one more per level, 15 in total at
+  level 15. Skills 1 and 2 hold up to **6 ranks** each and are both learnable from level 1. The ultimate (skill 3)
+  holds **3 ranks** and unlocks one rank at hero levels **4, 8 and 12** (6 + 6 + 3 = 15, so every point can always
+  be spent eventually). Maximum level is 15.
+- **Fresh manual player.** You start with ranks `[0, 0, 0]` and `POINTS 1`; all three buttons show a padlock and
+  the learnable ones pulse a green `+` badge. Tapping the badge (or `4`/`5`/`6`) spends a point: the button flashes
+  a gold ring and float-text reads e.g. `THORN SHOT RANK 1`. Rank pips (6 / 6 / 3) sit at the bottom of each
+  button, filled in the skill colour up to the current rank; a locked button is dimmed with a padlock and its ring
+  greyed out.
+- **AUTO.** The `AUTO OFF` pill under the hero card (or `T`) toggles auto-leveling at any time while playing
+  (even while dead; it is blocked under debug autoplay). The setting persists across restarts. Turning it on spends
+  any banked points immediately along the `Data.SKILL_ORDER` priority plan and keeps spending on every level-up;
+  turning it off banks points again.
+- **Default plan** (`SKILL_ORDER`, used by AUTO, every bot and debug autoplay): S1 at level 1, S2 at 2, S1 at 3,
+  ultimate at 4, S1 at 5–7 (S1 maxed at 7), ultimate at 8, S1 at 9 (already maxed), S2 at 10–11, ultimate at 12
+  (ult maxed), S2 at 13–15. Checkpoints: L1 `[1,0,0]`, L4 `[2,1,1]`, L7 `[5,1,1]`, L8 `[5,1,2]`, L9 `[6,1,2]`,
+  L12 `[6,3,3]`, L15 `[6,6,3]`. If manual spending left ranks that do not match the plan, the auto-leveler first
+  catches up toward the plan prefix for the current level and then spends any remainder on the first learnable skill
+  in plan order.
+- **Denials.** `_can_upgrade_skill` requires a banked point, rank below the cap, and for the ultimate a rank below
+  the number of unlocked ranks (0 below level 4, 1 at levels 4–7, 2 at 8–11, 3 at 12+). Denied taps flash the
+  button and explain why:
+  `ULTIMATE AT LV 4` (or the next gate, e.g. `ULTIMATE AT LV 8`), `SKILL NOT LEARNED - TAP +`, `NO SKILL POINT`
+  or `SKILL MAXED`. Tapping a locked skill never starts aiming or a cooldown. Upgrades are ignored while aiming,
+  dead, paused, after the match or under debug autoplay; a second finger during an aim cancels the aim first, as
+  usual.
+- **Rank-based values.** Skill power depends on rank, not directly on hero level: each skill stores `dmg_ranks`
+  (and `shield_ranks` / `heal_ranks` for Tide's Wave Step and Ebb and Flow) and `Data.skill_rank_value(sk, key,
+  rank)` reads a 1-based rank (rank 0 or a missing table returns 0, ranks past the table clamp to the last entry).
+  Cooldowns, ranges, radii and cast times are unchanged. Bots skip rank-0 skills in every situation (trading,
+  retreat panic dash/heal, out-of-combat heal) and never spend a cooldown on a locked skill.
+
+### Walking on grass, the bridge and the camera
+
+- **Walkable ground** is the whole lane band: `WALK_X_MIN..WALK_X_MAX` = 24..1896 and `WALK_Y_MIN..WALK_Y_MAX` =
+  100..256 (inset by the unit's radius), which includes the lane strip, both base plazas and the grass above and
+  below the lane up to the forest edge. There is no lane-only movement restriction any more.
+- **River and bridge.** The winding river (`river_center(y)`, `river_half_width(y)`) blocks movement on both banks
+  wherever the wooden bridge does not cover it. The bridge deck (`Data.BRIDGE_DECK`, x 912..1004, y 167..230) is
+  always walkable, so heroes and minions can cross the lane on the bridge at any y that passes through the deck;
+  sliding along the bank works through per-axis fallback in `_move_entity`, and positions are clamped to the
+  radius-inset walk box.
+- **Steady camera.** During play the camera target is `Vector2(player.pos.x, 180.0)` whether the hero is alive or
+  dead: horizontal follow is unchanged, vertical follow is gone, so walking onto grass or across the bridge never
+  moves the screen vertically. Walking never raises the camera shake value; the existing combat shake (hero death,
+  structure destruction) and the gentle menu sway are unchanged.
+
+### Basic-attack range circle
+
+- Tapping the sword button (or `Space`) shows a translucent cyan circle with a bright rim around the hero for
+  **0.65 s** (`ATK_RANGE_TIME`), matching MLBB's range indicator style: soft fill, inner band, halo and crisp rim,
+  fading out over the last 40 % of the timer.
+- The radius is always the hero's **role-based basic reach** from `Data.hero_reach(kind)`: Bramble 110 px
+  (4.58 U), Ember 34 px (1.42 U), Tide 104 px (4.33 U). It is drawn only while playing and alive, under the zone
+  telegraphs and above the tower range hints.
+- It is armed by `_player_basic_attack` / `_player_attack_now` for every accepted sword tap: a hit, a whiff or a
+  tap buffered during the attack cooldown (the buffered follow-up refreshes it when it fires). A second finger on
+  the sword during an aim cancels the aim and attacks, so it arms the circle too. The helmet/tower helpers, `Q`/`E`
+  and skill casts never arm it; pausing, ending the match, hero death, restarting and entering debug autoplay clear
+  or block it.
 
 ### Manual attacks, assisted aiming and cancelling
 
@@ -112,9 +195,11 @@ rest of the HUD.
 - **Cancelling** never spends cooldown, never spawns a projectile and never changes cooldown state; it only gives
   brief visual feedback on the cancel control. Pausing while aiming also clears the aim.
 - Releasing the skill (with a lock, it casts at the tracked target; with no lock, along the current facing / joystick
-  direction) goes through the normal skill pipeline, so cooldowns, level scaling and projectiles are unchanged.
+  direction) goes through the normal skill pipeline, so cooldowns, rank-scaled values and projectiles follow the
+  same rules. Only learned skills (rank 1 or higher, ultimate gated at levels 4 / 8 / 12) can start an aim.
 
-`Debug overlay` (F3) shows state, camera position, hero AI states and structure health, and is meant for tuning.
+`Debug overlay` (F3) shows state, camera position, hero AI states, structure health, the player's role / range
+readout, per-hero positions and `RANKS a/b/c POINTS n AUTO ON/OFF`, and is meant for tuning.
 
 ## Game rules
 
@@ -149,9 +234,11 @@ rest of the HUD.
 - **Wave scaling and empowerment**: wave `w` has HP × `(1 + 0.05·(w−1))` and damage × `(1 + 0.03·(w−1))`. Each dead
   enemy tower empowers your future waves: `+20%` HP and `+10%` damage per tower, an extra siege minion at one dead
   tower, an extra melee minion at two and a second extra siege minion at all three. This is the snowball / closing
-  tool that lets bots finish matches in roughly 8–15 minutes on the 30 s cadence.
+  tool that lets bots finish matches in roughly 8–16 minutes on the 30 s cadence (with the odd longer game up to
+  ~20 minutes).
 - **Heroes**: Bramble (Leaf Archer, Marksman, 550 HP), Ember (Flame Brawler, Fighter, 680 HP), Tide (Tide Mage,
-  Mage, 590 HP). Skills scale with level; cooldowns are 4.5–14 s and start ready.
+  Mage, 590 HP). Max HP and basic attack damage grow linearly per hero level up to level 15; cooldowns are 4.5–14 s
+  and start ready.
 
 ### Role-based attack ranges
 
@@ -176,6 +263,8 @@ Hero basic attacks use the reach of their role. Ranges are stored as inclusive b
 - Basic attacks in the live simulation (player sword taps, bot auto-attacks and the debug overlay's reach arc) all
   query `Data.hero_reach(kind)`, so each hero's melee/ranged reach follows its role band; existing basic reaches are
   unchanged (Bramble 110 px, Ember 34 px, Tide 104 px).
+- Tapping the sword button (or `Space`) shows the cyan basic-attack range circle at that same
+  `Data.hero_reach(kind)` radius for 0.65 s (see [Basic-attack range circle](#basic-attack-range-circle)).
 - Enhanced reaches are stored per hero as `reach_enh` and exposed by `Data.hero_reach(kind, true)`: they define the
   reach budget for enhanced or ranged forms, passives and skills. Bramble's Thorn Shot line skill is 160 px =
   6.67 U, anchored in the Marksman enhanced band. These bands are data and validation hooks rather than separate
@@ -186,25 +275,53 @@ Hero basic attacks use the reach of their role. Ranges are stored as inclusive b
   `basic` + `ranged`, not a fake enhanced band) ready for future heroes; `Data.ROLE_LIST`, `role_band_units`,
   `role_band_px`, `role_band_label`, `hero_role`, `hero_role_label`, `hero_reach`, `hero_reach_units` and
   `hero_range_text` are the shared accessors.
-- **Economy & progression**: last-hitting minions grants gold (20 / 18 / 50) and XP (26 / 22 / 55); hero kills grant
-  a bounty of `110 + 25 × victim level` gold and XP, nearby allies get assists and share XP. Level cap is 9
-  (`xp_needed(level) = 110 + 80·(level−1)`); gold is a score / bragging-rights currency in this prototype.
+- **Economy & progression**: last-hitting minions grants gold (20 / 18 / 50) and XP (26 / 22 / 55; nearby allies
+  share 60 % of the XP). Hero kills grant a bounty of `110 + 25 × victim level` gold and `70 + 32 × victim level` XP;
+  nearby allies get assists and `35 + 16 × victim level` XP. Level cap is **15** with the linear curve
+  `xp_needed(level) = 80 + 30·(level−1)` (80 XP for level 2 up to 310 XP for level 15; 3850 XP in total). Gold is a
+  score / bragging-rights currency in this prototype.
+- **Skill points & ranks**: every hero level grants one skill point (1 at level 1, 15 at level 15). Ranks are capped
+  at 6 / 6 / 3 and the ultimate unlocks one rank at hero levels 4, 8 and 12. Rank-1 values equal the old level-1
+  values, and a skill's power depends only on its rank — not directly on hero level. Cooldowns, ranges, radii and
+  cast times are fixed (per-rank damage, or damage / shield and heal for Tide's Wave Step and Ebb and Flow):
+
+| Hero | Skill | Type / cooldown | Rank 1 | Rank 2 | Rank 3 | Rank 4 | Rank 5 | Rank 6 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Bramble | Thorn Shot (S1) | line, 160 px, 5 s, pierces | 62 | 84 | 106 | 128 | 150 | 172 |
+| Bramble | Vine Dash (S2) | dash, 88 px, 7 s | 30 | 42 | 54 | 66 | 78 | 90 |
+| Bramble | Bloom Burst (ult) | AoE, 120 px, r 40, 11 s | 60 | 115 | 175 | — | — | — |
+| Ember | Flame Slash (S1) | slash 110°, 4.5 s | 58 | 78 | 98 | 118 | 138 | 158 |
+| Ember | Blaze Dash (S2) | dash, 96 px, 7.5 s | 42 | 55 | 68 | 81 | 94 | 107 |
+| Ember | Cinder Ring (ult) | self-AoE r 62, 10 s | 64 | 122 | 184 | — | — | — |
+| Tide | Tide Bolt (S1) | line, 155 px, 4.5 s | 62 | 84 | 106 | 128 | 150 | 172 |
+| Tide | Wave Step (S2) | dash, 78 px, 8 s; damage / shield | 18 / 50 | 25 / 72 | 32 / 94 | 39 / 116 | 46 / 138 | 53 / 160 |
+| Tide | Ebb and Flow (ult) | heal, r 86, 14 s | 55 | 115 | 180 | — | — | — |
+
 - **Survivability**: fountain radius 72 heals 14 % max HP per second; out of combat for 4 s regenerates 1.2 % max HP
-  per second. Respawn time is `5 + 1.9 × level` seconds.
+  per second. Respawn time is `5 + 1.9 × level` seconds (6.9 s at level 1, 22.1 s at level 9, 33.5 s at level 15).
+- **Walking**: heroes and minions may walk on the lane strip, both base plazas and the grass above/below it
+  (`WALK_X` 24..1896, `WALK_Y` 100..256, inset by unit radius); the river blocks movement except on the bridge deck.
+  During play the camera target is `(player.x, 180)` alive or dead, so walking never moves the screen vertically or
+  shakes it.
 - **Player attacks**: manual only — nothing swings without a sword tap or `Space`. The default priority is enemy
   minion → enemy hero → vulnerable structure; the helmet and tower helpers override that for one successful swing.
-- **Player skills**: aimed when pressed and cast on release. Assisted aim tracks enemy heroes and minions with
-  predictive lead; dragging or moving the mouse more than 11 px switches to free aim. A cast can be cancelled before
-  release without spending its cooldown.
+  Every accepted sword tap (hit, whiff or buffered) shows the basic-attack range circle for 0.65 s.
+- **Player skills**: only learned skills can be aimed. Pressed and released to cast; assisted aim tracks enemy heroes
+  and minions with predictive lead; dragging or moving the mouse more than 11 px switches to free aim. A cast can be
+  cancelled before release without spending its cooldown.
 
 ### Tuning note
 
 Bots and pacing were tuned with repeated 8-seed autoplay runs (fixed 30 Hz simulation, all six heroes bot-controlled).
 With the 30 s wave cadence (first wave at 0:10), the tightened 3-tower layout (100 px tower radius, 216 px tier
-gaps) and the 12:00 speed boost, all 8 seeds finish, in 7.92–15.18 minutes (average ≈ 10.97 min), with a 5–3
-blue/red split; 3 of the 8 seeds reach the 12:00 boost. The deterministic smoke seed is a longer outlier at
-21.19 min. If you change structure HP, tower radius, respawn timers, wave cadence or wave scaling, re-run
-`tests/smoke.gd` and expect match length to move.
+gaps), the 12:00 speed boost and the level-15 / rank-based skill system (`xp_needed(level) = 80 + 30·(level−1)`,
+3850 XP in total), the 8-seed run finishes in **8.00–19.71 minutes (average ≈ 11.59 min, median ≈ 10.5 min)**,
+with a 2–6 blue/red split. An extended 16-seed run on the same curve lands on the same average (**11.29 min**,
+median 10.86 min, range 6.51–19.71 min, 5–11 blue/red), matching the level-9 baseline (7.92–15.18 min, average
+≈ 11.1 min, median 10.2 min, 4–4). The spread is wide because kill bounties and XP snowball, so expect the odd
+~20-minute game and the occasional ~6-minute stomp. The deterministic smoke seed is currently a short outlier at
+**5.53 min** (blue wins, `winner=0`). If you change structure HP, tower radius, respawn timers, wave cadence, wave
+scaling or the XP curve, re-run `tests/smoke.gd` and `tests/leveling.gd` and expect match length to move.
 
 ## Project layout
 
@@ -213,13 +330,16 @@ project.godot            Godot 4.8 project (480x270 viewport, expand aspect, nea
 main.tscn                Root scene: a Node2D running scripts/game.gd
 export_presets.cfg       "Android" preset (arm64-v8a, debug keystore, launcher icons, no INTERNET permission)
 scripts/
-  data.gd                Gameplay tables (heroes, roles + range bands, skills, minions, structures), tuning
-                         constants, hud_layout(vp)
-  game.gd                Simulation: input, manual attack, assisted aim/cancel, match state, waves, combat,
-                         projectiles, zones, bot AI, camera
-  render.gd              World renderer: parallax background, lane, structures, sprites, FX, aim previews, reticle
-  hud.gd                 CanvasLayer HUD: reference-style in-match HUD (minimap, hero card, scoreboard, gold/KDA,
-                         docked stick, sword + helper buttons, skill arc, cancel), menu, pause, results, debug
+  data.gd                Gameplay tables (heroes, roles + range bands, skills with per-rank tables, minions,
+                         structures, walk box + river/bridge geometry, skill caps/order), tuning constants,
+                         hud_layout(vp)
+  game.gd                Simulation: input, manual attack + range circle, assisted aim/cancel, skill leveling and
+                         auto-level, match state, waves, combat, projectiles, zones, bot AI, camera
+  render.gd              World renderer: parallax background, lane, structures, sprites, FX, attack range circle,
+                         aim previews, reticle
+  hud.gd                 CanvasLayer HUD: reference-style in-match HUD (minimap, hero card + POINTS/AUTO strip,
+                         scoreboard, gold/KDA, inward joystick, sword + helper buttons, skill arc with rank pips /
+                         padlocks / "+" badges, cancel), menu, pause, results, debug
   art.gd                 5x7 bitmap pixel font, panels, bars, texture cache (textures cached at runtime)
   art_data.gd            Generated base64 PNG atlas (do not edit by hand; rebuilt by tools/build_assets.py)
 icon*.png                Launcher icons (192x192 legacy, 432x432 adaptive foreground/background)
@@ -227,13 +347,17 @@ shaders/
   crt.gdshader           Default subtle CRT pass: nearest screen-texture read, viewport-locked scanlines, gentle vignette
 tests/
   smoke.gd               Headless test: bots play a full 3v3 match + invariant checks (exit code 0/1)
-  controls.gd            Headless test: human controls, HUD layout, manual attack, assisted aim, cancel paths
+  controls.gd            Headless test: human controls, inward HUD layout, manual attack, assisted aim, cancel paths
+  leveling.gd            Headless test: MLBB-style skill leveling (rank tables, auto plan, + badges / 4-5-6 / AUTO,
+                         ult gates, denials, rank-scaled values, bot skipping of locked skills)
+  world.gd               Headless test: grass/bridge walkability, walk-locked camera (no walk shake), attack range
+                         circle timer and guards
   crt.gd                 Headless test: CRT layer order, input-transparent overlay, shader wiring, virtual-height lock
   waves.gd               Headless test: 30 s wave cadence from 0:10, mid arrival, late-game speed and 12:00 boost
   towers.gd              Headless test: 3-tower layout/symmetry, vulnerability chain, minion route clearance, 18 s travel
   roles.gd               Headless test: six-role range table, hero role mapping, basic reach enforcement, enhanced anchors
-  shot.gd, shot.tscn     Deterministic screenshot harness (menu, play, aim, pause, ended, debug, respawn, lowhp,
-                         victory)
+  shot.gd, shot.tscn     Deterministic screenshot harness (menu, play, aim, range, leveling, pause, ended, debug,
+                         respawn, lowhp, victory)
 tools/                   Pure-Python (stdlib only) asset generators; ignored by Godot via .gdignore
   build_assets.py        Entry point: rebuilds icon*.png, scripts/art_data.gd and tools/preview/*.png
   gen_bg.py              Background (1920x360), lane, plaza, river/bridge, trees, clouds
@@ -279,10 +403,14 @@ godot --headless --path . --script res://tests/smoke.gd
 Lets bots play one full autoplay match with manual 30 Hz stepping (deterministic seed), checking every half second
 that hero positions are finite and walkable, HP/level/cooldown bounds hold, minion HP and waypoint indices are valid,
 structure HP stays within `[0, max_hp]` and the minion count stays bounded. It also checks menu/restart/pause/debug
-keys, that the match reaches `ENDED` with a winner, and that the loser core is destroyed. Prints `SMOKE RESULT: PASS`
-and exits 0 on success. Expected runtime is ~35–50 s (one match of up to ~21 simulated minutes); with the 30 s wave
-cadence, the tightened 3-tower layout and role-based reaches, the deterministic baseline match ends at 1271.5 s
-(21.19 min) with the red core destroyed (blue wins, `winner=0`).
+keys, that the match reaches `ENDED` with a winner, and that the loser core is destroyed. At the start it verifies
+MLBB-style leveling basics (the autoplay player auto-learns skill 1 at level 1, locked skill 2 is denied, reaching
+level 2 auto-learns it and it casts), and the half-second invariant sweep checks every hero's ranks against the
+6 / 6 / 3 caps, the ultimate level gates, and that spent ranks + banked points always equals hero level. Prints
+`SMOKE RESULT: PASS` and exits 0 on success. Expected runtime is ~11 s (one match of up to 25 simulated minutes);
+with the 30 s wave cadence, the tightened 3-tower layout, role-based reaches, rank-based skills and the 80 + 30·(level−1)
+XP curve, the deterministic baseline match ends at 331.6 s (5.53 min) with the red core destroyed (blue wins,
+`winner=0`).
 
 ### Headless wave tests
 
@@ -335,15 +463,51 @@ godot --headless --path . --script res://tests/controls.gd
 ```
 
 Drives the human-control layer directly with bots frozen at 30 Hz simulation steps (no autoplay). It covers HUD
-geometry at 16:9 (480×270) and 20:9 (600×270) including helper/cancel/skill overlap zones; manual basic attack
-(idle = no attacks, one tap = one shot, hold never repeats, one-tap buffer, miss flash/message/throttle); helmet and
-tower preferences (arming, toggling, hit-testing overlaps, priority, consumption, whiff behaviour, three-tower
-vulnerability order and structure targeting); assisted aim lock, stickiness, target tracking, line/AoE lead caps, acquisition/keep windows and
-ignore-structures rule; untargeted self-cast/heal skills still entering the aim state; free-aim override; every cancel
-path (cancel control hover/release, second finger, second finger on sword/helpers, pause while aiming, `Esc`,
-right-click, `Space`, key release after cancel); hold-`1/2/3` plus mouse aiming; the docked joystick and multi-touch
-(second finger attacking while moving); and the pause overlay buttons. Prints
-`CONTROLS RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
+geometry at 16:9 (480×270) and 20:9 (600×270) including helper/cancel/skill overlap zones and the inward
+thumb-friendly layout (joystick and sword 88 px in from the side / 72 px up from the bottom, cancel at x = w − 48,
+thumb margins from the screen edges, the `POINTS` / `AUTO` strip and `+` badges clear of the helpers, and
+`bottom_cx` centred in the free gap between the joystick and skill arc); `hud_layout(vp)` keys and hitboxes stay
+coherent with the drawn controls. Manual basic attack (idle = no attacks, one tap = one shot, hold never repeats,
+one-tap buffer, miss flash/message/throttle); helmet and tower preferences (arming, toggling, hit-testing overlaps,
+priority, consumption, whiff behaviour, three-tower vulnerability order and structure targeting); assisted aim lock,
+stickiness, target tracking, line/AoE lead caps, acquisition/keep windows and ignore-structures rule; untargeted
+self-cast/heal skills still entering the aim state; free-aim override; every cancel path (cancel control
+hover/release, second finger, second finger on sword/helpers, pause while aiming, `Esc`, right-click, `Space`, key
+release after cancel); hold-`1/2/3` plus mouse aiming; the docked joystick and multi-touch (second finger attacking
+while moving); and the pause overlay buttons. Prints `CONTROLS RESULT: PASS (0 failures)` and exits 0 on success
+(~1 s).
+
+### Headless skill leveling tests
+
+```bash
+godot --headless --path . --script res://tests/leveling.gd
+```
+
+Checks the MLBB-style leveling rules end to end: `MAX_LEVEL` 15, caps 6 / 6 / 3, ultimate gates at hero levels
+4 / 8 / 12, the 15-entry `SKILL_ORDER` plan spending exactly 6 / 6 / 3, every hero carrying per-rank tables with no
+legacy level-scaling fields, rank values for all nine skills (including Tide's damage / shield split and Ebb and
+Flow's heal), rank 0 / missing-table / overflow clamping, and the 80 + 30·(level−1) XP curve (3850 total). It then
+checks fresh-match state (manual player `[0,0,0]` with 1 banked point, bots auto-learning S1, `auto_level`
+persisting across restarts, debug autoplay auto-leveling), every auto-level checkpoint and fallback, tapping the
+`+` badges (rank-up flash, floating text, denied-badge fallthrough), keys `4` / `5` / `6` and numpad, upgrade guards
+(aiming, dead, paused, ended, autoplay), ultimate gate denials and `SKILL MAXED`, the `POINTS` / `AUTO` pill and `T`
+toggle (including while dead and spending saved points on toggle-on), rank-scaled combat values independent of hero
+level, locked-cast denials, and bots skipping rank-0 skills in trading, retreat panic (heal / dash) and
+out-of-combat heal. Prints `LEVELING RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
+
+### Headless world tests
+
+```bash
+godot --headless --path . --script res://tests/world.gd
+```
+
+Checks the world/feel changes: grass above and below the lane strip is walkable, the river blocks movement on both
+banks except across the bridge deck, `_move_entity` clamps to the radius-inset walk box and slides along the banks,
+the camera target stays `(player.x, 180)` whether the hero is alive or dead and walking never raises the camera
+shake value (menu sway and combat shake still work), joystick walking onto grass and over the bridge does not shake
+the camera, and the basic-attack range circle timer / radius (`Data.hero_reach`) / guards (sword tap, second-finger
+sword, `Space`, helpers and skills excluded, cleared on pause / end / death / restart / autoplay). Prints
+`WORLD RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
 
 ### Headless CRT tests
 
@@ -367,7 +531,7 @@ keeping scanlines locked to the virtual art grid instead of physical device pixe
 xvfb-run -a -s "-screen 0 1200x540x24" \
   godot --rendering-driver opengl3 --path . res://tests/shot.tscn -- /tmp/shots 960 540 play 3,22,48
 # usage: -- <outdir> <width> <height> <scenario> [comma separated match seconds for "play"]
-# scenarios: menu, play, aim, pause, ended, debug, respawn, lowhp, victory
+# scenarios: menu, play, aim, range, leveling, pause, ended, debug, respawn, lowhp, victory
 ```
 
 Use `1200 540` to emulate a 20:9 phone (logical viewport 600×270). Scenarios use the same deterministic stepping as

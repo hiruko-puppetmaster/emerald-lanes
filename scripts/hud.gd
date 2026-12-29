@@ -201,6 +201,7 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 		return
 	_draw_minimap(l)
 	_draw_hero_card(l, p, live)
+	_draw_level_strip(l, p, live)
 	_draw_score(l)
 	_draw_info(l, p, live)
 	if live:
@@ -212,8 +213,8 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 	_draw_helper_buttons(l, p, live)
 	if live:
 		_draw_aim_guide(vp, l, p, live)
-		_draw_pref_banner(vp, p)
-		_draw_tutorial(vp, p)
+		_draw_pref_banner(vp, l, p)
+		_draw_tutorial(vp, l, p)
 		_draw_cancel_feedback(l)
 	_draw_cancel(vp, l, p, live)
 	if live and not p.alive:
@@ -382,6 +383,43 @@ func _draw_hero_card(l: Dictionary, p, live: bool) -> void:
 		draw_rect(Rect2(tx, y + 34.0, xw, 1.0), Data.XP_COLOR.lightened(0.4), true)
 
 
+# --- skill level strip: POINTS pill + AUTO toggle under the hero card ------
+func _draw_level_strip(l: Dictionary, p, live: bool) -> void:
+	if p == null:
+		return
+	var dim_k: float = 1.0 if live else 0.6
+	var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 7.0)
+	# banked skill points (tap a "+" badge or press 4/5/6 to spend them)
+	var sr: Rect2 = l.sp
+	var sc: Vector2 = sr.get_center()
+	var pts: int = int(p.skill_points)
+	var p_txt: String = "POINTS %d" % pts
+	var p_border: Color = ColOr(Data.GOLD, (0.55 + 0.4 * pulse) * dim_k) if pts > 0 else ColOr(Data.UI_BORDER, 0.7 * dim_k)
+	var p_bg: Color = Color(0.17, 0.13, 0.04, 0.94 * dim_k) if pts > 0 else Color(0.055, 0.09, 0.16, 0.9 * dim_k)
+	if pts > 0:
+		draw_rect(sr.grow(2.0 + pulse * 1.2), ColOr(Data.GOLD, (0.10 + 0.12 * pulse) * dim_k), false, 1.0)
+	_pill(sc, sr.size.x, sr.size.y, p_bg, p_border)
+	Art.text(self, p_txt, Vector2(round(sc.x), round(sc.y - 3.5)), ColOr(Data.GOLD if pts > 0 else Data.UI_DIM, dim_k), 1, 1, true)
+	# AUTO toggle (default OFF so the "+" badges are shown; T or tap toggles)
+	var ar: Rect2 = l.auto
+	var ac: Vector2 = ar.get_center()
+	var auto_on: bool = bool(game.auto_level) or bool(game.debug_autoplay)
+	var a_txt: String = "AUTO ON" if auto_on else "AUTO OFF"
+	var af: float = clampf(float(game.auto_flash) / 0.3, 0.0, 1.0)
+	var a_border: Color = ColOr(Data.GOLD if auto_on else Data.UI_BORDER, (0.95 if auto_on else 0.75) * dim_k)
+	if af > 0.0:
+		a_border = a_border.lerp(Color(1.0, 0.97, 0.78, dim_k), af)
+	var a_bg: Color = Color(0.10, 0.2, 0.13, 0.94 * dim_k) if auto_on else Color(0.055, 0.09, 0.16, 0.9 * dim_k)
+	_pill(ac, ar.size.x, ar.size.y, a_bg, a_border)
+	var dot_col: Color = ColOr(Data.HP_GREEN if auto_on else Data.UI_DIM, dim_k)
+	var tw: float = float(Art.text_width(a_txt, 1))
+	var x0: float = round(ac.x - (tw + 9.0) * 0.5)
+	if auto_on:
+		draw_circle(Vector2(x0 + 3.0, ac.y), 3.6, ColOr(Data.HP_GREEN, 0.25 * dim_k))
+	draw_circle(Vector2(x0 + 3.0, ac.y), 2.0, dot_col)
+	Art.text(self, a_txt, Vector2(x0 + 9.0, round(ac.y - 3.5)), ColOr(Data.UI_TEXT if auto_on else Data.UI_DIM, dim_k), 1, 0, true)
+
+
 # --- top-centre: clock + team kills ----------------------------------------
 func _draw_score(l: Dictionary) -> void:
 	var r: Rect2 = l.score
@@ -539,18 +577,28 @@ func _draw_skill_buttons(l: Dictionary, p, live: bool) -> void:
 		var aiming: bool = live and game.aim_skill == k
 		var dim_k: float = 1.0 if (live and alive) else 0.6
 		var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 9.0)
+		var rank: int = int(p.ranks[k])
+		var max_rank: int = int(Data.SKILL_MAX_RANKS[k])
+		var locked: bool = rank <= 0
 		var ring_col: Color = col.lightened(0.2) if not on_cd else Color(0.34, 0.4, 0.5)
+		if locked and not aiming:
+			ring_col = Color(0.32, 0.37, 0.46)
 		var ring_hi: Color = ring_col.lightened(0.48)
 		var glow: float = 0.0
+		var up_t: float = clampf(float(game.skill_up_flash[k]) / 0.4, 0.0, 1.0)
 		if aiming:
 			ring_col = Data.GOLD
 			ring_hi = Color(1.0, 0.96, 0.72)
 			glow = 2.2 + pulse * 1.6
+		elif up_t > 0.0 and live and alive:
+			glow = 1.0 + 1.6 * up_t
 		_button_base(c, sr, ring_col, ring_hi, Color(0.055, 0.085, 0.15), dim_k, glow, Data.GOLD)
-		# icon (dimmed on cooldown / when not live)
+		# icon (dimmed when locked, on cooldown or not live)
 		var icon_mod := Color(1.0, 1.0, 1.0, 1.0)
 		if not (live and alive):
 			icon_mod = Color(0.55, 0.58, 0.64, 1.0)
+		elif locked:
+			icon_mod = Color(0.4, 0.43, 0.5, 1.0)
 		elif on_cd:
 			icon_mod = Color(0.5, 0.54, 0.62, 1.0)
 		_icon_skill(row, k, c, 32.0, icon_mod)
@@ -571,10 +619,41 @@ func _draw_skill_buttons(l: Dictionary, p, live: bool) -> void:
 			var sc: int = 2 if remain < 10 else 1
 			var cy: float = c.y - 7.0 * float(sc) * 0.5
 			Art.text(self, str(remain), Vector2(round(c.x), round(cy)), Data.UI_TEXT, sc, 1, true)
+		# rank pips along the bottom edge: 6 for skills 1/2, 3 for the ultimate
+		var pip_w: float = 2.0
+		var pip_gap: float = 1.0
+		var pip_h: float = 3.0
+		var total_w: float = float(max_rank) * pip_w + float(max_rank - 1) * pip_gap
+		var px0: float = round(c.x - total_w * 0.5)
+		var py: float = round(c.y + 12.0)
+		draw_rect(Rect2(px0 - 2.0, py - 2.0, total_w + 4.0, pip_h + 4.0), Color(0.02, 0.035, 0.07, 0.9 * dim_k), true)
+		for i in range(max_rank):
+			var pr := Rect2(px0 + float(i) * (pip_w + pip_gap), py, pip_w, pip_h)
+			if i < rank:
+				var pc: Color = col.lightened(0.25)
+				pc.a = dim_k
+				draw_rect(pr, pc, true)
+				draw_rect(Rect2(pr.position.x, pr.position.y, pip_w, 1.0), ColOr(col.lightened(0.68), dim_k), true)
+			else:
+				draw_rect(pr, Color(0.11, 0.15, 0.23, 0.95 * dim_k), true)
+		# locked skills show a procedural padlock (shackle arc + body + keyhole)
+		if locked:
+			var lk: Color = ColOr(Color(0.82, 0.86, 0.94), 0.95 * dim_k)
+			var lock_body := Rect2(round(c.x - 6.0), round(c.y - 1.0), 12.0, 9.0)
+			draw_arc(Vector2(c.x, c.y - 1.0), 4.2, PI, TAU, 10, lk, 2.0)
+			draw_rect(lock_body.grow(1.0), Color(0.02, 0.03, 0.06, 0.92 * dim_k), true)
+			draw_rect(lock_body, ColOr(Color(0.76, 0.81, 0.9), dim_k), true)
+			draw_rect(Rect2(lock_body.position.x, lock_body.position.y, lock_body.size.x, 1.0), Color(1.0, 1.0, 1.0, 0.5 * dim_k), true)
+			draw_circle(Vector2(c.x, c.y + 2.4), 1.5, Color(0.08, 0.1, 0.16, dim_k))
+			draw_rect(Rect2(round(c.x) - 1.0, round(c.y + 2.6), 2.0, 3.0), Color(0.08, 0.1, 0.16, dim_k), true)
 		# aiming ring highlight
 		if aiming:
 			_ring(c, sr + 2.2, 2.2, Data.GOLD, 30)
 			_ring(c, sr + 4.6 + pulse * 2.0, 1.2, ColOr(Data.GOLD, 0.32 + 0.32 * pulse), 30)
+		# rank-up burst (gold ring expanding from the button)
+		if up_t > 0.0 and live and alive and not aiming:
+			var ur2: float = sr + 2.6 + (1.0 - up_t) * 7.0
+			_ring(c, ur2, 2.4, ColOr(Data.GOLD, 0.85 * up_t), 30)
 		# error / cooldown denial flash
 		var sf: float = float(game.skill_flash[k])
 		if sf > 0.0:
@@ -587,6 +666,21 @@ func _draw_skill_buttons(l: Dictionary, p, live: bool) -> void:
 		draw_circle(bc, 5.4, Color(0.075, 0.115, 0.2, 0.98 * dim_k))
 		_ring(bc, 6.0, 1.2, ColOr(b_col, dim_k), 16)
 		Art.text(self, str(k + 1), Vector2(round(bc.x), round(bc.y - 3.5)), ColOr(Data.UI_TEXT if not aiming else Data.GOLD, dim_k), 1, 1, true)
+		# "+" upgrade badge (top-right): only while that skill can be upgraded
+		if live and alive and not bool(game.debug_autoplay) and game._can_upgrade_skill(p, k):
+			var uc: Vector2 = c + (l.up_off as Vector2)
+			var ur: float = float(l.up_vis)
+			var up_pulse: float = 0.5 + 0.5 * sin(game.menu_t * 8.0 + float(k) * 0.7)
+			var gcol: Color = Color(0.45, 0.95, 0.55).lerp(Color(1.0, 0.86, 0.3), 0.35 + 0.45 * up_pulse)
+			draw_circle(uc, ur + 3.0 + up_pulse * 1.6, ColOr(gcol, 0.22 + 0.18 * up_pulse))
+			_ring(uc, ur + 2.4 + up_pulse * 1.4, 1.4, ColOr(gcol.lightened(0.3), 0.75), 18)
+			draw_circle(uc + Vector2(0.0, 1.0), ur + 1.2, Color(0.0, 0.0, 0.0, 0.45))
+			draw_circle(uc, ur + 1.0, Color(0.03, 0.06, 0.05, 0.98))
+			draw_circle(uc, ur, gcol)
+			draw_arc(uc, ur - 0.6, deg_to_rad(-160.0), deg_to_rad(-40.0), 10, Color(1.0, 1.0, 0.9, 0.7), 1.2)
+			var pcol := Color(0.06, 0.12, 0.07, 1.0)
+			draw_rect(Rect2(round(uc.x - 3.5), round(uc.y) - 1.0, 7.0, 2.0), pcol, true)
+			draw_rect(Rect2(round(uc.x) - 1.0, round(uc.y - 3.5), 2.0, 7.0), pcol, true)
 
 
 func _draw_attack_button(l: Dictionary, p, live: bool) -> void:
@@ -700,10 +794,10 @@ func _draw_cancel(vp: Vector2, l: Dictionary, p, live: bool) -> void:
 			var a0: float = game.menu_t * 2.4 + float(i) * PI * 0.5
 			draw_arc(c, rr + 7.0, a0, a0 + 0.9, 8, ColOr(Data.GOLD, 0.9), 2.0)
 	_icon_misc(2, c, 24.0, Color(1.0, 1.0, 0.88, 1.0) if hover else Color(1.0, 1.0, 1.0, 1.0))
-	# CANCEL label pill below the button
+	# CANCEL label pill above the button (keeps the bottom-right corner clear)
 	var label: String = "CANCEL"
 	var tw: float = float(Art.text_width(label, 1))
-	var ly: float = c.y + rr + 8.5
+	var ly: float = c.y - rr - 10.5
 	if hover:
 		_pill(Vector2(c.x, ly), tw + 14.0, 12.0, Color(1.0, 0.86, 0.34, 0.98), Color(1.0, 0.96, 0.74, 0.95))
 		Art.text(self, label, Vector2(round(c.x), round(ly - 3.5)), Color(0.14, 0.09, 0.03, 1.0), 1, 1, false)
@@ -722,7 +816,7 @@ func _draw_cancel_feedback(l: Dictionary) -> void:
 	if game.aim_skill < 0:
 		var txt: String = "CANCELLED"
 		var tw: float = float(Art.text_width(txt, 1))
-		var ly: float = c.y + 30.5
+		var ly: float = c.y - 32.5
 		_pill(Vector2(c.x, ly), tw + 16.0, 13.0, Color(0.05, 0.075, 0.125, 0.86 * k), ColOr(Data.GOLD, 0.75 * k))
 		Art.text(self, txt, Vector2(round(c.x), round(ly - 3.5)), ColOr(Data.GOLD, k), 1, 1, true)
 
@@ -766,15 +860,16 @@ func _draw_aim_guide(vp: Vector2, l: Dictionary, p, live: bool) -> void:
 		text = "NO TARGET - %s" % str(sk.name)
 		tcol = col.lightened(0.3)
 	var tw: float = float(Art.text_width(text, 1))
+	var bcx: float = round(float(l.bottom_cx))
 	var cy: float = round(vp.y - 26.0)
-	_pill(Vector2(round(vp.x * 0.5), cy), tw + 20.0, 13.0, Color(0.04, 0.065, 0.115, 0.92), ColOr(border_col, 0.85))
+	_pill(Vector2(bcx, cy), tw + 20.0, 13.0, Color(0.04, 0.065, 0.115, 0.92), ColOr(border_col, 0.85))
 	if assisting:
-		var dx: float = round(vp.x * 0.5 - tw * 0.5 - 7.0)
+		var dx: float = round(bcx - tw * 0.5 - 7.0)
 		draw_colored_polygon(PackedVector2Array([Vector2(dx, cy - 2.5), Vector2(dx + 2.5, cy), Vector2(dx, cy + 2.5), Vector2(dx - 2.5, cy)]), Data.GOLD)
-	Art.text(self, text, Vector2(round(vp.x * 0.5), cy - 3.5), tcol, 1, 1, true)
+	Art.text(self, text, Vector2(bcx, cy - 3.5), tcol, 1, 1, true)
 
 
-func _draw_pref_banner(vp: Vector2, p) -> void:
+func _draw_pref_banner(vp: Vector2, l: Dictionary, p) -> void:
 	if p == null or not p.alive or game.aim_skill >= 0:
 		return
 	var pref: int = int(p.attack_pref)
@@ -782,15 +877,16 @@ func _draw_pref_banner(vp: Vector2, p) -> void:
 		return
 	var label: String = "NEXT HIT: HERO" if pref == 1 else "NEXT HIT: STRUCTURE"
 	var tw: float = float(Art.text_width(label, 1))
+	var cx: float = round(float(l.bottom_cx))
 	var cy: float = round(vp.y - 11.0)
 	var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 6.0)
-	_pill(Vector2(round(vp.x * 0.5), cy), tw + 18.0, 12.0, Color(0.17, 0.125, 0.04, 0.92), ColOr(Data.GOLD, 0.7 + 0.3 * pulse))
-	var dx: float = round(vp.x * 0.5 - tw * 0.5 - 7.0)
+	_pill(Vector2(cx, cy), tw + 18.0, 12.0, Color(0.17, 0.125, 0.04, 0.92), ColOr(Data.GOLD, 0.7 + 0.3 * pulse))
+	var dx: float = round(cx - tw * 0.5 - 7.0)
 	draw_colored_polygon(PackedVector2Array([Vector2(dx, cy - 2.5), Vector2(dx + 2.5, cy), Vector2(dx, cy + 2.5), Vector2(dx - 2.5, cy)]), Data.GOLD)
-	Art.text(self, label, Vector2(round(vp.x * 0.5), cy - 3.5), Data.GOLD, 1, 1, true)
+	Art.text(self, label, Vector2(cx, cy - 3.5), Data.GOLD, 1, 1, true)
 
 
-func _draw_tutorial(vp: Vector2, p) -> void:
+func _draw_tutorial(vp: Vector2, l: Dictionary, p) -> void:
 	if game.aim_skill >= 0 or p == null or not p.alive:
 		return
 	if float(game.time) > 9.2:
@@ -798,18 +894,18 @@ func _draw_tutorial(vp: Vector2, p) -> void:
 	var a: float = clampf((9.2 - float(game.time)) / 1.6, 0.0, 1.0)
 	if a <= 0.0:
 		return
-	var lines := ["TAP SKILL: AUTO-AIM", "DRAG: FREE AIM  -  X: CANCEL", "TAP SWORD: BASIC ATTACK"]
+	var lines: Array = Data.TUTORIAL_LINES
 	var maxw: int = 0
 	for s in lines:
 		maxw = maxi(maxw, Art.text_width(str(s), 1))
-	var cx: float = round(vp.x * 0.5)
-	var top: float = round(vp.y - 58.0)
+	var cx: float = round(float(l.bottom_cx))
+	var top: float = round(vp.y - 72.0)
 	var bw: float = float(maxw) + 18.0
-	draw_rect(Rect2(cx - bw * 0.5, top, bw, 38.0), Color(0.03, 0.05, 0.09, 0.6 * a), true)
-	draw_rect(Rect2(cx - bw * 0.5, top, bw, 38.0), ColOr(Data.GOLD, 0.28 * a), false, 1.0)
-	Art.text(self, str(lines[0]), Vector2(cx, top + 5.0), ColOr(Data.GOLD, a), 1, 1, true)
-	Art.text(self, str(lines[1]), Vector2(cx, top + 16.0), ColOr(Data.UI_TEXT, a), 1, 1, true)
-	Art.text(self, str(lines[2]), Vector2(cx, top + 27.0), ColOr(Data.UI_TEXT, a), 1, 1, true)
+	draw_rect(Rect2(cx - bw * 0.5, top, bw, 48.0), Color(0.03, 0.05, 0.09, 0.6 * a), true)
+	draw_rect(Rect2(cx - bw * 0.5, top, bw, 48.0), ColOr(Data.GOLD, 0.28 * a), false, 1.0)
+	for i in range(lines.size()):
+		var col: Color = Data.GOLD if i == 0 else Data.UI_TEXT
+		Art.text(self, str(lines[i]), Vector2(cx, top + 5.0 + float(i) * 11.0), ColOr(col, a), 1, 1, true)
 
 
 func _draw_respawn(vp: Vector2, p) -> void:
@@ -887,9 +983,9 @@ func _draw_menu(vp: Vector2, l: Dictionary) -> void:
 	var sy: float = vp.y - 44.0
 	draw_rect(Rect2(0, sy, vp.x, 44.0), Color(0.02, 0.05, 0.09, 0.62), true)
 	draw_rect(Rect2(0, sy, vp.x, 1.0), ColOr(Data.GOLD, 0.2), true)
-	Art.text(self, "WASD/ARROWS MOVE   1 2 3 HOLD TO AIM   SPACE ATTACK   P PAUSE", Vector2(cx, sy + 8.0), Data.UI_TEXT, 1, 1, true)
-	Art.text(self, "TOUCH: STICK MOVE - TAP SKILL (AUTO-AIM) - DRAG TO AIM - X CANCEL", Vector2(cx, sy + 20.0), Data.UI_DIM, 1, 1, true)
-	Art.text(self, "SWORD: ATTACK - HELM: HERO HIT - TOWER: TOWER HIT - F3 DEBUG", Vector2(cx, sy + 32.0), ColOr(Data.UI_DIM, 0.78), 1, 1, true)
+	Art.text(self, "WASD/ARROWS MOVE  1 2 3 HOLD AIM  4 5 6 LEARN SKILL  T AUTO  SPACE ATTACK  P PAUSE", Vector2(cx, sy + 8.0), Data.UI_TEXT, 1, 1, true)
+	Art.text(self, "TOUCH: STICK MOVE - TAP SKILL (AUTO-AIM) - DRAG AIM - X CANCEL - TAP + LEARN", Vector2(cx, sy + 20.0), Data.UI_DIM, 1, 1, true)
+	Art.text(self, "SWORD: ATTACK - HELM: HERO HIT - TOWER: TOWER HIT - TAP +: LEARN - F3 DEBUG", Vector2(cx, sy + 32.0), ColOr(Data.UI_DIM, 0.78), 1, 1, true)
 
 
 func _draw_pause(vp: Vector2, l: Dictionary) -> void:
@@ -950,6 +1046,7 @@ func _draw_debug_panel(vp: Vector2) -> void:
 	lines.append("CAM %.0f,%.0f HEROES %d MIN %d FX %d" % [game.cam_pos.x, game.cam_pos.y, game.heroes.size(), game.minions.size(), game.projectiles.size() + game.fx.size()])
 	if p != null:
 		lines.append("P %s %.0f,%.0f LV%d HP%d%% PREF%d %s" % [str(p.kind).to_upper(), p.pos.x, p.pos.y, int(p.level), int(round(100.0 * float(p.hp) / float(p.max_hp))), int(p.attack_pref), "DEAD" if not p.alive else "HUMAN"])
+		lines.append("RANKS %d/%d/%d  POINTS %d  AUTO %s" % [int(p.ranks[0]), int(p.ranks[1]), int(p.ranks[2]), int(p.skill_points), "ON" if game.auto_level else "OFF"])
 		lines.append("ROLE %s  RANGE %s  BASIC %.0fPX  ENHANCED %.0fPX" % [Data.hero_role_label(str(p.kind)), Data.hero_range_text(str(p.kind)), Data.hero_reach(str(p.kind)), Data.hero_reach(str(p.kind), true)])
 	for team in range(2):
 		var s: String = "B " if team == 0 else "R "
@@ -980,7 +1077,7 @@ func _draw_debug_panel(vp: Vector2) -> void:
 	var w: float = float(maxw) + 10.0
 	var h: float = float(lines.size()) * 10.0 + 8.0
 	var x: float = 4.0
-	var y: float = 84.0
+	var y: float = 100.0
 	draw_rect(Rect2(x, y, w, h), Color(0.02, 0.04, 0.07, 0.82), true)
 	draw_rect(Rect2(x, y, w, h), ColOr(Data.GOLD, 0.6), false, 1.0)
 	for i in range(lines.size()):

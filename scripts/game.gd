@@ -21,6 +21,8 @@ const AIM_MANUAL_PX := 11.0
 const AIM_MOUSE_ID := -2
 const ASSIST_EXTEND := 84.0
 const ATK_BUFFER_TIME := 0.32
+# Seconds the basic-attack range circle stays visible after a sword tap.
+const ATK_RANGE_TIME := 0.65
 
 var state: int = State.MENU
 var time := 0.0
@@ -74,14 +76,21 @@ var aim_manual_mouse := false
 var aim_key := 0
 var assist_target = null
 var skill_flash := [0.0, 0.0, 0.0]
+var skill_up_flash := [0.0, 0.0, 0.0]
+var auto_flash := 0.0
 var atk_flash := 0.0
 var atk_flash_ok := true
 var atk_buffer := 0.0
 var atk_msg_cd := 0.0
+var atk_range_t := 0.0
 var pref_flash := 0.0
 var cancel_flash := 0.0
 var mouse_pos := Vector2.ZERO
 var mouse_active := false
+
+# skill leveling: player setting (persists across restarts, default OFF so the
+# "+" badges and POINTS pill are visible); bots and debug autoplay always auto.
+var auto_level := false
 
 # misc
 var debug_overlay := false
@@ -190,15 +199,19 @@ func _lane_y_at(x: float) -> float:
 	return pts[pts.size() - 1].y
 
 
+## Walkable ground: the whole lane band (lane strip, plazas and the grass up to
+## the forest edge) is open. The winding river blocks movement except across the
+## bridge deck, which is kept continuous for every unit radius.
 func _is_walkable(p: Vector2, r: float) -> bool:
-	if p.y < Data.WALK_Y_MIN or p.y > Data.WALK_Y_MAX:
+	if p.x < Data.WALK_X_MIN + r or p.x > Data.WALK_X_MAX - r:
 		return false
-	for c in Data.PLAZA_CENTERS:
-		var dx: float = (p.x - c.x) / (Data.PLAZA_RX - r)
-		var dy: float = (p.y - c.y) / (Data.PLAZA_RY - r)
-		if dx * dx + dy * dy <= 1.0:
-			return true
-	return _dist_to_lane(p) <= Data.WALK_LANE_HALF - r * 0.5
+	if p.y < Data.WALK_Y_MIN + r or p.y > Data.WALK_Y_MAX - r:
+		return false
+	if Data.BRIDGE_DECK.grow(-r).has_point(p):
+		return true
+	if absf(p.x - Data.river_center(p.y)) <= Data.river_half_width(p.y) + 7.0 + r * 0.5:
+		return false
+	return true
 
 
 # ===========================================================================
@@ -233,10 +246,13 @@ func _reset_match() -> void:
 	atk_flash_ok = true
 	atk_buffer = 0.0
 	atk_msg_cd = 0.0
+	atk_range_t = 0.0
 	pref_flash = 0.0
 	cancel_flash = 0.0
+	auto_flash = 0.0
 	for i in range(3):
 		skill_flash[i] = 0.0
+		skill_up_flash[i] = 0.0
 	bot_rng.seed = 424242 + match_count * 7919
 	route_blue = Data.MINION_ROUTE.duplicate()
 	route_red = []
@@ -270,17 +286,23 @@ func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dicti
 	var hd: Dictionary = Data.HEROES[kind]
 	var max_hp: float = Data.hero_max_hp(kind, 1)
 	var retreat_at: float = float(hd.bot.retreat) + bot_rng.randf_range(-0.03, 0.04)
-	return {
+	var h := {
 		"id": _next_id(), "cls": "hero", "kind": kind, "name": hd.name, "team": team, "is_player": is_player,
 		"pos": pos, "radius": float(hd.radius), "facing": Vector2(1.0, 0.0) if team == Data.BLUE else Vector2(-1.0, 0.0),
 		"face_sign": 1 if team == Data.BLUE else -1, "hp": max_hp, "max_hp": max_hp, "level": 1, "xp": 0.0,
 		"gold": 0, "kills": 0, "deaths": 0, "assists": 0, "alive": true, "respawn_t": 0.0,
+		"ranks": [0, 0, 0], "skill_points": 1, "level_order": hd.level_order,
 		"cd": [0.0, 0.0, 0.0], "atk_cd": 0.0, "shield": 0.0, "shield_t": 0.0, "slow_t": 0.0, "slow_amt": 0.0,
 		"last_combat_t": -99.0, "last_attacker": null, "target": null, "move": Vector2.ZERO, "moving": false,
 		"anim_t": 0.0, "attack_anim_t": 0.0, "cast_anim_t": 0.0, "hit_flash_t": 0.0,
 		"ai_state": "lane", "ai_skill_wait": 0.0, "retreat_at": retreat_at, "engage": float(hd.bot.engage),
 		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
 	}
+	# Bots (and the debug-autoplay player) start with their level-1 point spent;
+	# a manual player keeps the point so the "+" badges are the first lesson.
+	if _should_auto_level(h):
+		_auto_level_hero(h)
+	return h
 
 
 func start_match() -> void:
@@ -299,6 +321,7 @@ func _set_paused(v: bool) -> void:
 		joy_vec = Vector2.ZERO
 		_clear_aim_state()
 		atk_buffer = 0.0
+		atk_range_t = 0.0
 	elif not v and state == State.PAUSED:
 		state = State.PLAYING
 
@@ -312,6 +335,7 @@ func _end_match() -> void:
 	joy_vec = Vector2.ZERO
 	_clear_aim_state()
 	atk_buffer = 0.0
+	atk_range_t = 0.0
 
 
 func _process(delta: float) -> void:
@@ -326,8 +350,14 @@ func _process(delta: float) -> void:
 	for i in range(3):
 		if skill_flash[i] > 0.0:
 			skill_flash[i] = maxf(0.0, skill_flash[i] - dt)
+		if skill_up_flash[i] > 0.0:
+			skill_up_flash[i] = maxf(0.0, skill_up_flash[i] - dt)
+	if auto_flash > 0.0:
+		auto_flash = maxf(0.0, auto_flash - dt)
 	if atk_flash > 0.0:
 		atk_flash = maxf(0.0, atk_flash - dt)
+	if atk_range_t > 0.0:
+		atk_range_t = maxf(0.0, atk_range_t - dt)
 	if pref_flash > 0.0:
 		pref_flash = maxf(0.0, pref_flash - dt)
 	if cancel_flash > 0.0:
@@ -460,6 +490,9 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 				return
 			if _hit_cancel(l, pos):
 				return
+			if (l.auto as Rect2).grow(2.0).has_point(pos):
+				_toggle_auto_level()
+				return
 			if pos.distance_to(l.helmet) <= float(l.helmet_r) + 4.0:
 				_toggle_attack_pref(1)
 				return
@@ -467,6 +500,15 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 				_toggle_attack_pref(2)
 				return
 			var skills: Array = l.skills
+			# "+" badges sit above-right of each skill button. Only claim the tap
+			# when that skill can actually be upgraded right now, so an unavailable
+			# badge never steals edge taps from the skill button underneath.
+			if player != null and player.alive and not debug_autoplay:
+				for k in range(3):
+					var up_pos: Vector2 = skills[k] + (l.up_off as Vector2)
+					if pos.distance_to(up_pos) <= float(l.up_r) and _can_upgrade_skill(player, k):
+						_upgrade_skill(k)
+						return
 			for k in range(3):
 				if pos.distance_to(skills[k]) <= float(l.skill_r) + 5.0:
 					_begin_aim(idx, k, skills[k], pos)
@@ -521,6 +563,15 @@ func _begin_aim(idx: int, k: int, btn: Vector2, press_pos: Vector2 = Vector2.INF
 	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
 		return
 	if aim_skill >= 0:
+		return
+	if int(player.ranks[k]) <= 0:
+		skill_flash[k] = 0.3
+		if k == 2 and int(player.level) < int(Data.ULT_LEVELS[0]):
+			_add_ftext(player.pos + Vector2(0.0, -34.0), "ULTIMATE AT LV %d" % int(Data.ULT_LEVELS[0]), Data.UI_DIM, 0.85, 1)
+		elif int(player.skill_points) > 0:
+			_add_ftext(player.pos + Vector2(0.0, -34.0), "SKILL NOT LEARNED - TAP +", Data.UI_DIM, 0.85, 1)
+		else:
+			_add_ftext(player.pos + Vector2(0.0, -34.0), "NO SKILL POINT", Data.UI_DIM, 0.85, 1)
 		return
 	if player.cd[k] > 0.0:
 		skill_flash[k] = 0.3
@@ -807,6 +858,16 @@ func _skill_key_index(key: int) -> int:
 	return -1
 
 
+func _upgrade_key_index(key: int) -> int:
+	if key == KEY_4 or key == KEY_KP_4:
+		return 0
+	if key == KEY_5 or key == KEY_KP_5:
+		return 1
+	if key == KEY_6 or key == KEY_KP_6:
+		return 2
+	return -1
+
+
 func _key_down(key: int) -> void:
 	var sk_idx: int = _skill_key_index(key)
 	if sk_idx >= 0:
@@ -816,6 +877,11 @@ func _key_down(key: int) -> void:
 			var bpos: Vector2 = skills_l[sk_idx]
 			var press: Vector2 = mouse_pos if mouse_active else bpos
 			_begin_aim(AIM_MOUSE_ID, sk_idx, bpos, press, key)
+		return
+	var up_idx: int = _upgrade_key_index(key)
+	if up_idx >= 0:
+		if state == State.PLAYING and not debug_autoplay and aim_skill < 0:
+			_upgrade_skill(up_idx)
 		return
 	match key:
 		KEY_F3:
@@ -852,6 +918,9 @@ func _key_down(key: int) -> void:
 		KEY_E:
 			if state == State.PLAYING:
 				_toggle_attack_pref(2)
+		KEY_T:
+			if state == State.PLAYING:
+				_toggle_auto_level()
 
 
 func _key_up(key: int) -> void:
@@ -879,12 +948,11 @@ func _camera_target() -> Vector2:
 	if state == State.MENU:
 		var t: float = menu_t * 0.25
 		return Vector2(500.0 + sin(t * 0.33) * 210.0, 176.0 + sin(t * 0.45) * 5.0)
+	# The camera locks its vertical position at the lane centre during play (alive
+	# or dead) so walking never bobs the screen; horizontal follow stays smooth.
 	var target := Vector2(960.0, 180.0)
 	if player != null:
-		if player.alive:
-			target = Vector2(player.pos.x, lerpf(180.0, player.pos.y, 0.55))
-		else:
-			target = Vector2(player.pos.x, 180.0)
+		target = Vector2(player.pos.x, 180.0)
 	target.x = clampf(target.x, vp.x * 0.5, Data.WORLD.x - vp.x * 0.5)
 	if vp.x >= Data.WORLD.x:
 		target.x = Data.WORLD.x * 0.5
@@ -1077,9 +1145,10 @@ func _move_entity(e, disp: Vector2) -> void:
 		return
 	disp = _deflect_structures(e, disp)
 	var old: Vector2 = e.pos
+	var r: float = float(e.radius)
 	var np: Vector2 = old + disp
-	np.x = clampf(np.x, 24.0, Data.WORLD.x - 24.0)
-	np.y = clampf(np.y, Data.WALK_Y_MIN, Data.WALK_Y_MAX)
+	np.x = clampf(np.x, Data.WALK_X_MIN + r, Data.WALK_X_MAX - r)
+	np.y = clampf(np.y, Data.WALK_Y_MIN + r, Data.WALK_Y_MAX - r)
 	if _is_walkable(np, float(e.radius)):
 		e.pos = np
 		return
@@ -1113,6 +1182,10 @@ func _update_heroes(dt: float) -> void:
 			h.attack_anim_t = maxf(0.0, float(h.attack_anim_t) - dt)
 		if h.cast_anim_t > 0.0:
 			h.cast_anim_t = maxf(0.0, float(h.cast_anim_t) - dt)
+		# Bots and the debug-autoplay player spend banked skill points at once;
+		# a manual player keeps them for the "+" badges (or AUTO).
+		if int(h.skill_points) > 0 and _should_auto_level(h):
+			_auto_level_hero(h)
 		if not h.alive:
 			h.respawn_t -= dt
 			if h.respawn_t <= 0.0:
@@ -1630,6 +1703,9 @@ func _toggle_attack_pref(pref: int) -> void:
 func _player_basic_attack() -> bool:
 	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
 		return false
+	# Every accepted sword tap (hit, whiff or cooldown-buffered tap) shows the
+	# role-based basic-attack range circle around the hero.
+	atk_range_t = ATK_RANGE_TIME
 	if float(player.atk_cd) > 0.0:
 		# Buffer one follow-up tap so rapid taps feel responsive without ever
 		# turning into a held / automatic attack.
@@ -1644,6 +1720,7 @@ func _player_attack_now() -> bool:
 	if state != State.PLAYING or player == null or not player.alive:
 		atk_buffer = 0.0
 		return false
+	atk_range_t = ATK_RANGE_TIME
 	var pref: int = int(player.attack_pref)
 	var reach: float = Data.hero_reach(player.kind)
 	var tgt = _pick_player_attack_target(player, reach, pref)
@@ -1793,6 +1870,7 @@ func _kill_entity(victim, killer) -> void:
 		if victim.is_player:
 			_clear_aim_state()
 			atk_buffer = 0.0
+			atk_range_t = 0.0
 			joy_active = false
 			joy_touch = -1
 			joy_vec = Vector2.ZERO
@@ -1871,6 +1949,110 @@ func _structure_died(s, killer) -> void:
 		_add_message("VICTORY - RED CORE DESTROYED" if winner == Data.BLUE else "DEFEAT - BLUE CORE DESTROYED", Data.GOLD if winner == Data.BLUE else Data.DANGER, 4.0)
 
 
+# ===========================================================================
+# skill leveling (MLBB-style): 1 point per hero level, S1/S2 max 6, ult max 3
+# with rank gates at hero levels 4 / 8 / 12. Bots and autoplay auto-spend.
+# ===========================================================================
+func _should_auto_level(h) -> bool:
+	return (not bool(h.is_player)) or auto_level or debug_autoplay
+
+
+func _ult_unlocked_ranks(level: int) -> int:
+	var n: int = 0
+	for lv in Data.ULT_LEVELS:
+		if level >= int(lv):
+			n += 1
+	return n
+
+
+func _can_upgrade_skill(h, k: int) -> bool:
+	if h == null or int(h.skill_points) <= 0:
+		return false
+	if int(h.ranks[k]) >= int(Data.SKILL_MAX_RANKS[k]):
+		return false
+	if k == 2 and int(h.ranks[k]) >= _ult_unlocked_ranks(int(h.level)):
+		return false
+	return true
+
+
+func _apply_upgrade(h, k: int) -> bool:
+	if not _can_upgrade_skill(h, k):
+		return false
+	h.ranks[k] = int(h.ranks[k]) + 1
+	h.skill_points = int(h.skill_points) - 1
+	return true
+
+
+## Spend every banked point following the hero's level_order plan; any point the
+## plan cannot place (e.g. after manual ranks) falls through to the first
+## learnable skill in plan order.
+func _auto_level_hero(h) -> void:
+	if h == null:
+		return
+	var order: Array = h.level_order
+	var guard: int = 0
+	while int(h.skill_points) > 0 and guard < 32:
+		guard += 1
+		var upto: int = mini(int(h.level), order.size())
+		var desired := [0, 0, 0]
+		for i in range(upto):
+			desired[int(order[i])] += 1
+		var picked: int = -1
+		for i in range(upto):
+			var k: int = int(order[i])
+			if int(h.ranks[k]) < int(desired[k]) and _can_upgrade_skill(h, k):
+				picked = k
+				break
+		if picked < 0:
+			for i in range(order.size()):
+				var k2: int = int(order[i])
+				if _can_upgrade_skill(h, k2):
+					picked = k2
+					break
+		if picked < 0 or not _apply_upgrade(h, picked):
+			break
+
+
+func _upgrade_denial(h, k: int) -> String:
+	if int(h.ranks[k]) >= int(Data.SKILL_MAX_RANKS[k]):
+		return "SKILL MAXED"
+	if k == 2 and int(h.ranks[k]) >= _ult_unlocked_ranks(int(h.level)):
+		var next_lv: int = int(Data.ULT_LEVELS[0])
+		for lv in Data.ULT_LEVELS:
+			if int(lv) > int(h.level):
+				next_lv = int(lv)
+				break
+		return "ULTIMATE AT LV %d" % next_lv
+	return "NO SKILL POINT"
+
+
+func _upgrade_skill(k: int) -> bool:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return false
+	if aim_skill >= 0:
+		return false
+	if _apply_upgrade(player, k):
+		skill_up_flash[k] = 0.4
+		var sk: Dictionary = Data.HEROES[player.kind].skills[k]
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "%s RANK %d" % [str(sk.name), int(player.ranks[k])], Data.GOLD, 0.95, 1)
+		return true
+	skill_flash[k] = 0.3
+	_add_ftext(player.pos + Vector2(0.0, -34.0), _upgrade_denial(player, k), Data.UI_DIM, 0.85, 1)
+	return false
+
+
+func _toggle_auto_level() -> void:
+	if state != State.PLAYING or player == null or debug_autoplay:
+		return
+	auto_level = not auto_level
+	auto_flash = 0.3
+	if auto_level:
+		_auto_level_hero(player)
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "AUTO LEVEL ON", Data.GOLD, 0.9, 1)
+	else:
+		_add_ftext(player.pos + Vector2(0.0, -34.0), "AUTO LEVEL OFF", Data.UI_DIM, 0.9, 1)
+
+
 func _add_xp(h, amount: float) -> void:
 	if h == null or h.cls != "hero":
 		return
@@ -1878,22 +2060,27 @@ func _add_xp(h, amount: float) -> void:
 	while int(h.level) < Data.MAX_LEVEL and float(h.xp) >= Data.xp_needed(int(h.level)):
 		h.xp -= Data.xp_needed(int(h.level))
 		h.level += 1
+		h.skill_points = int(h.skill_points) + 1
 		var new_max: float = Data.hero_max_hp(h.kind, int(h.level))
 		if h.alive:
 			h.hp = minf(new_max, float(h.hp) + (new_max - float(h.max_hp)))
 		h.max_hp = new_max
 		_add_fx({"type": "ring", "pos": h.pos, "color": Data.GOLD, "t": 0.0, "dur": 0.55, "r0": 6.0, "r1": 32.0, "w": 2.0})
 		_add_ftext(h.pos + Vector2(0.0, -50.0), "LEVEL UP", Data.GOLD, 1.2, 1)
+		if _should_auto_level(h):
+			_auto_level_hero(h)
 	if int(h.level) >= Data.MAX_LEVEL:
 		h.xp = minf(float(h.xp), Data.xp_needed(Data.MAX_LEVEL) - 1.0)
 
 
-func _skill_dmg(h, sk: Dictionary) -> float:
-	return float(sk.get("dmg", 0.0)) + float(sk.get("dmg_lvl", 0.0)) * float(int(h.level) - 1)
+func _skill_dmg(h, k: int, sk: Dictionary) -> float:
+	return Data.skill_rank_value(sk, "dmg", int(h.ranks[k]))
 
 
 func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 	if h == null or not h.alive:
+		return false
+	if int(h.ranks[k]) <= 0:
 		return false
 	if int(h.cd[k]) > 0.0:
 		return false
@@ -1910,7 +2097,7 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 	h.cast_anim_t = 0.28
 	var stype: String = sk.type
 	var col: Color = sk.color
-	var dmg: float = _skill_dmg(h, sk)
+	var dmg: float = _skill_dmg(h, k, sk)
 	if stype == "line":
 		var muzzle: Vector2 = h.pos + Vector2(0.0, -8.0) + dir * 7.0
 		projectiles.append({
@@ -1972,8 +2159,8 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 			var f: float = float(i) / 4.0
 			_add_fx({"type": "ghost", "pos": from_p.lerp(end_p, f), "color": trail_col, "t": 0.0, "dur": 0.26 + (1.0 - f) * 0.1, "kind": h.kind, "face_sign": h.face_sign, "alpha": 0.55 * f + 0.1})
 		_add_fx({"type": "ring", "pos": end_p, "color": trail_col, "t": 0.0, "dur": 0.3, "r0": 4.0, "r1": 26.0, "w": 2.0})
-		if sk.has("shield"):
-			var sh: float = float(sk.shield) + float(sk.shield_lvl) * float(int(h.level) - 1)
+		if sk.has("shield_ranks"):
+			var sh: float = Data.skill_rank_value(sk, "shield", int(h.ranks[k]))
 			h.shield = maxf(float(h.shield), sh)
 			h.shield_t = float(sk.shield_time)
 			_add_fx({"type": "ring", "pos": h.pos, "color": Data.SHIELD, "t": 0.0, "dur": 0.45, "r0": 8.0, "r1": 28.0, "w": 2.0})
@@ -1996,7 +2183,7 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		})
 		_add_fx({"type": "cast", "pos": h.pos + Vector2(0.0, -6.0), "color": col, "t": 0.0, "dur": 0.24})
 	elif stype == "heal":
-		var amount: float = float(sk.heal) + float(sk.heal_lvl) * float(int(h.level) - 1)
+		var amount: float = Data.skill_rank_value(sk, "heal", int(h.ranks[k]))
 		var rad: float = float(sk.radius)
 		for a in heroes:
 			if a.team != h.team or not a.alive:
@@ -2236,6 +2423,8 @@ func _bot_use_skills(h, foe) -> bool:
 	var dir: Vector2 = (foe.pos - h.pos) / maxf(d, 0.01)
 	var hp_frac: float = float(h.hp) / float(h.max_hp)
 	for k in range(3):
+		if int(h.ranks[k]) <= 0:
+			continue
 		if int(h.cd[k]) > 0:
 			continue
 		var sk: Dictionary = skills[k]
@@ -2299,10 +2488,10 @@ func _bot_control(h, dt: float) -> void:
 		var threat_p: Vector2 = chaser.pos if chaser != null else h.pos - to_fount.normalized() * 40.0
 		# panic buttons while fleeing
 		if h.ai_skill_wait <= 0.0:
-			if h.kind == "tide" and int(h.cd[2]) == 0 and hp_frac < 0.6 and chaser != null:
+			if h.kind == "tide" and int(h.ranks[2]) > 0 and int(h.cd[2]) == 0 and hp_frac < 0.6 and chaser != null:
 				if _cast_skill(h, 2, to_fount.normalized(), h.pos):
 					h.ai_skill_wait = 0.4
-			if chaser != null and chaser.pos.distance_to(h.pos) < 95.0 and hp_frac < 0.24 and int(h.cd[1]) == 0:
+			if chaser != null and chaser.pos.distance_to(h.pos) < 95.0 and hp_frac < 0.24 and int(h.ranks[1]) > 0 and int(h.cd[1]) == 0:
 				if _cast_skill(h, 1, to_fount.normalized(), h.pos + to_fount.normalized() * 80.0):
 					h.ai_skill_wait = 0.4
 		var edir: Vector2 = _bot_escape_dir(h, threat_p)
@@ -2378,7 +2567,7 @@ func _bot_control(h, dt: float) -> void:
 	if can_siege:
 		h.attack_pref = 2
 	# out-of-combat heal when available
-	if h.ai_skill_wait <= 0.0 and h.kind == "tide" and int(h.cd[2]) == 0 and hp_frac < 0.7 and (foe == null or foe.pos.distance_to(h.pos) > 150.0):
+	if h.ai_skill_wait <= 0.0 and h.kind == "tide" and int(h.ranks[2]) > 0 and int(h.cd[2]) == 0 and hp_frac < 0.7 and (foe == null or foe.pos.distance_to(h.pos) > 150.0):
 		if _cast_skill(h, 2, Vector2.RIGHT, h.pos):
 			h.ai_skill_wait = 0.5
 	var tgt: Vector2 = _bot_lane_target(h, can_siege, front)

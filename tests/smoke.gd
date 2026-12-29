@@ -25,9 +25,17 @@ func _run() -> void:
 	g.debug_autoplay = true
 	g.start_match()
 	_check(g.state == g.State.PLAYING, "start_match sets PLAYING")
-	# manual skill cast works and starts a cooldown
+	# manual skill casts obey MLBB-style ranks: under debug autoplay the player
+	# auto-levels, so only skill 1 is learned at level 1 and skill 2 is locked.
+	_check(g.player.ranks == [1, 0, 0] and int(g.player.skill_points) == 0, "autoplay player auto-learns skill 1 at level 1 (ranks %s points %d)" % [str(g.player.ranks), int(g.player.skill_points)])
 	g._player_cast(0, Vector2(1.0, 0.0))
 	_check(float(g.player.cd[0]) > 0.0, "player skill 1 cast starts cooldown")
+	g.player.cd = [0.0, 0.0, 0.0]
+	g._player_cast(1, Vector2(1.0, 0.0))
+	_check(absf(float(g.player.cd[1])) <= 0.001 and float(g.skill_flash[1]) > 0.0, "locked skill 2 is denied at level 1")
+	# reaching level 2 auto-learns skill 2, which then casts normally
+	g._add_xp(g.player, g.Data.xp_needed(1))
+	_check(int(g.player.level) == 2 and g.player.ranks == [1, 1, 0], "level 2 auto-learns skill 2 (ranks %s)" % str(g.player.ranks))
 	g.player.cd = [0.0, 0.0, 0.0]
 	g._player_cast(1, Vector2(1.0, 0.0))
 	_check(float(g.player.cd[1]) > 0.0, "player skill 2 dash cast starts cooldown")
@@ -98,6 +106,15 @@ func _invariants(g) -> void:
 		_check(float(h.level) >= 1 and float(h.level) <= g.Data.MAX_LEVEL, "hero level bounds")
 		for k in range(3):
 			_check(float(h.cd[k]) >= 0.0, "cooldown non-negative")
+		# MLBB-style skill points: one per level, ranks within caps, ultimate
+		# ranks gated by hero level, and spent + banked always equals level.
+		var spent: int = 0
+		for k in range(3):
+			var rk: int = int(h.ranks[k])
+			_check(rk >= 0 and rk <= int(g.Data.SKILL_MAX_RANKS[k]), "%s skill %d rank bounds (%d)" % [h.name, k + 1, rk])
+			spent += rk
+		_check(int(h.ranks[2]) <= g._ult_unlocked_ranks(int(h.level)), "%s ultimate rank respects level gates" % h.name)
+		_check(int(h.skill_points) >= 0 and spent + int(h.skill_points) == int(h.level), "%s ranks %s + points %d == level %d" % [h.name, str(h.ranks), int(h.skill_points), int(h.level)])
 		if h.alive:
 			_check(g._is_walkable(h.pos, float(h.radius) - 3.0), "%s alive on walkable ground at %s" % [h.name, str(h.pos)])
 	for m in g.minions:

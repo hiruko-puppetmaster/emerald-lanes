@@ -172,6 +172,11 @@ func _scenario() -> void:
 	p.facing = Vector2(1.0, 0.0)
 	p.face_sign = 1
 	p.cd = [0.0, 0.0, 0.0]
+	# Skills are learned for these combat-control tests; leveling itself is
+	# covered by tests/leveling.gd.
+	p.ranks = [1, 1, 1]
+	p.skill_points = 0
+	g.auto_level = false
 	p.atk_cd = 0.0
 	p.attack_pref = 0
 	p.move = Vector2.ZERO
@@ -226,9 +231,9 @@ func _test_layout() -> void:
 	_check(g._vp() == Vector2(480.0, 270.0), "logical viewport 480x270 at 16:9")
 	for vp in [Vector2(480.0, 270.0), Vector2(600.0, 270.0)]:
 		var d: Dictionary = g.Data.hud_layout(vp)
-		var keys := ["minimap", "hero_card", "score", "info", "pause", "joy", "joy_r", "joy_knob", "joy_travel",
-			"atk", "atk_r", "skills", "skill_r", "helmet", "helmet_r", "tower", "tower_r", "cancel", "cancel_r",
-			"start", "resume", "restart", "again"]
+		var keys := ["minimap", "hero_card", "sp", "auto", "score", "info", "pause", "joy", "joy_r", "joy_knob", "joy_travel",
+			"atk", "atk_r", "skills", "skill_r", "helmet", "helmet_r", "tower", "tower_r", "up_off", "up_r", "up_vis",
+			"cancel", "cancel_r", "bottom_cx", "start", "resume", "restart", "again"]
 		for k in keys:
 			_check(d.has(k), "hud_layout(%s) has %s" % [str(vp), k])
 		var mm: Rect2 = d.minimap
@@ -263,6 +268,46 @@ func _test_layout() -> void:
 		_check(cc.distance_to(tower) > float(d.cancel_r) + float(d.tower_r) + 10.0, "cancel clear of tower helper")
 		_check(cc.distance_to(sk[2]) > float(d.cancel_r) + float(d.skill_r) + 3.0, "cancel clear of skill 3")
 		_check(helmet.distance_to(jc) > float(d.helmet_r) + float(d.joy_r) + 6.0, "helmet clear of joystick")
+		# --- inward reach: bottom clusters pulled off the screen corners ---
+		_check(_vnear(jc, Vector2(88.0, vp.y - 72.0)), "joystick pulled inward (%s)" % str(jc))
+		_check(_vnear(atk, Vector2(vp.x - 88.0, vp.y - 72.0)), "sword pulled inward (%s)" % str(atk))
+		_check(_vnear(cc, Vector2(vp.x - 48.0, 76.0)), "cancel pulled inward (%s)" % str(cc))
+		_check(vp.x - (atk.x + float(d.atk_r)) >= 60.0, "sword keeps a thumb margin from the right edge")
+		_check(atk.y + float(d.atk_r) <= vp.y - 40.0, "sword keeps a thumb margin from the bottom edge")
+		_check(jc.x - float(d.joy_r) >= 48.0 and vp.y - (jc.y + float(d.joy_r)) >= 28.0, "joystick keeps thumb margin from corner")
+		# --- skill-point strip under the hero card ---
+		var sp: Rect2 = d.sp
+		var au: Rect2 = d.auto
+		_check(sp.position.x >= 0.0 and sp.position.y >= hc.end.y and sp.end.y < vp.y, "POINTS pill inside viewport below hero card")
+		_check(au.position.x >= 0.0 and au.position.y >= hc.end.y and au.end.y < vp.y and au.end.x < vp.x, "AUTO pill inside viewport below hero card")
+		_check(sp.end.x <= au.position.x and au.end.x <= inf.position.x and au.end.x <= sc.position.x, "level strip clear of other top panels")
+		# --- "+" upgrade badges: inside viewport, clear of cancel / info / helpers ---
+		var up_off: Vector2 = d.up_off
+		var up_r: float = float(d.up_r)
+		for i in range(3):
+			var uc: Vector2 = sk[i] + up_off
+			_check(uc.x - up_r >= 0.0 and uc.x + up_r <= vp.x and uc.y - up_r >= 0.0 and uc.y + up_r <= vp.y, "upgrade badge %d inside viewport" % (i + 1))
+			_check(uc.distance_to(cc) > float(d.cancel_r) + up_r + 4.0, "upgrade badge %d clear of cancel" % (i + 1))
+			_check(not inf.grow(4.0).has_point(uc + Vector2(up_r, 0.0)) and not inf.grow(4.0).has_point(uc - Vector2(up_r, 0.0)), "upgrade badge %d clear of info panel" % (i + 1))
+			for j in range(3):
+				if j == i:
+					continue
+				_check(uc.distance_to(sk[j]) > float(d.skill_r) + up_r, "upgrade badge %d clear of skill button %d" % [i + 1, j + 1])
+			_check(uc.distance_to(helmet) > float(d.helmet_r) + up_r, "upgrade badge %d clear of helmet helper" % (i + 1))
+			_check(uc.distance_to(tower) > float(d.tower_r) + up_r, "upgrade badge %d clear of tower helper" % (i + 1))
+		# --- bottom-centre stack sits in the free gap between both clusters ---
+		var bcx: float = float(d.bottom_cx)
+		var gap_l: float = jc.x + float(d.joy_r) + 4.0
+		var gap_r: float = vp.x
+		for s in sk:
+			if s.y > vp.y - 100.0:
+				gap_r = minf(gap_r, s.x - float(d.skill_r) - 4.0)
+		_check(bcx > gap_l and bcx < gap_r, "bottom_cx inside the free bottom gap (%s in %.1f..%.1f)" % [str(bcx), gap_l, gap_r])
+		_check(_near(bcx, round((gap_l + gap_r) * 0.5), 24.0), "bottom_cx roughly centres the free bottom gap")
+		var tut_w: int = 0
+		for tl in g.Data.TUTORIAL_LINES:
+			tut_w = maxi(tut_w, g.Art.text_width(str(tl), 1))
+		_check(bcx - (float(tut_w) + 18.0) * 0.5 >= gap_l - 0.01 and bcx + (float(tut_w) + 18.0) * 0.5 <= gap_r + 0.01, "tutorial box fits between the bottom clusters (%d px in %.1f..%.1f)" % [tut_w + 18, gap_l, gap_r])
 
 
 # ===========================================================================

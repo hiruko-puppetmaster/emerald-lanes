@@ -78,6 +78,18 @@ static func _draw_ground_fx(ci: CanvasItem, g) -> void:
 				var c: Color = Data.DANGER
 				c.a = 0.55 * a
 				_dashed_circle(ci, s.pos, float(s.range), c, 1.5, 34, 0.5, fmod(g.time * 0.15, 1.0))
+	# basic-attack range circle: briefly shown around the player after a sword
+	# tap, using the role-based basic reach with a translucent cyan fill and a
+	# bright rim (MLBB-style range feedback).
+	if g.player != null and g.player.alive and g.state == g.State.PLAYING and float(g.atk_range_t) > 0.0:
+		var kf: float = clampf(float(g.atk_range_t) / float(g.ATK_RANGE_TIME), 0.0, 1.0)
+		var af: float = clampf(kf / 0.4, 0.0, 1.0)
+		var rr: float = Data.hero_reach(g.player.kind)
+		var hp: Vector2 = g.player.pos
+		_ellipse(ci, hp, rr, rr, Color(0.35, 0.85, 1.0, 0.14 * af), 40)
+		_draw_ring_px(ci, hp, rr - 1.0, 8.0, Color(0.42, 0.9, 1.0, 0.16 * af), 40)
+		_draw_ring_px(ci, hp, rr + 3.0, 5.0, Color(0.42, 0.9, 1.0, 0.14 * af), 40)
+		_draw_ring_px(ci, hp, rr, 1.6, Color(0.72, 0.97, 1.0, 0.97 * af), 40)
 	# zone telegraphs
 	for z in g.zones:
 		if z.done:

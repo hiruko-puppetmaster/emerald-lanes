@@ -2,9 +2,9 @@ extends Node
 ## Deterministic screenshot harness for visual review.
 ## Run with a real renderer (desktop, or Xvfb + llvmpipe):
 ##   godot --path . --rendering-driver opengl3 res://tests/shot.tscn -- <outdir> <w> <h> <scenario> [times]
-## Scenarios: menu, play, aim, pause, ended, debug, respawn, lowhp, victory
-## (`victory` only re-labels the ended state as a player win to review that layout;
-## use `ended` to capture the real autoplay result).
+## Scenarios: menu, play, aim, range, leveling, pause, ended, debug, respawn,
+## lowhp, victory (`victory` only re-labels the ended state as a player win to
+## review that layout; use `ended` to capture the real autoplay result).
 ## `times` is a comma separated list of match seconds for the `play` scenario.
 
 var g
@@ -54,8 +54,14 @@ func _advance(seconds: float) -> void:
 		for k in range(3):
 			if float(g.skill_flash[k]) > 0.0:
 				g.skill_flash[k] = maxf(0.0, float(g.skill_flash[k]) - dt)
+			if float(g.skill_up_flash[k]) > 0.0:
+				g.skill_up_flash[k] = maxf(0.0, float(g.skill_up_flash[k]) - dt)
+		if float(g.auto_flash) > 0.0:
+			g.auto_flash = maxf(0.0, float(g.auto_flash) - dt)
 		if float(g.atk_flash) > 0.0:
 			g.atk_flash = maxf(0.0, float(g.atk_flash) - dt)
+		if float(g.atk_range_t) > 0.0:
+			g.atk_range_t = maxf(0.0, float(g.atk_range_t) - dt)
 		if float(g.pref_flash) > 0.0:
 			g.pref_flash = maxf(0.0, float(g.pref_flash) - dt)
 		if float(g.cancel_flash) > 0.0:
@@ -107,6 +113,8 @@ func _run() -> void:
 			# stage an enemy in range, then exercise assisted aim, free aim,
 			# the cancel hover, target preference and movement.
 			g.start_match()
+			g.player.ranks = [1, 1, 1]
+			g.player.skill_points = 0
 			g.joy_active = true
 			g.joy_touch = 0
 			g.joy_vec = Vector2(1.0, 0.0)
@@ -160,6 +168,69 @@ func _run() -> void:
 			g._touch_up(1, sb)
 			_advance(1.2)
 			await _shot("cooldown")
+		"range":
+			# Basic-attack range circle after a sword tap, once per role.
+			g.start_match()
+			g.wave_timer = 1e9
+			g.minions.clear()
+			g.debug_freeze_bots = true
+			var lr: Dictionary = g.Data.hud_layout(g._vp())
+			var atk_btn: Vector2 = lr.atk
+			var stage := Vector2(900.0, 180.0)
+			for kind in ["bramble", "ember", "tide"]:
+				g.minions.clear()
+				g.projectiles.clear()
+				g.fx.clear()
+				g.ftexts.clear()
+				g.player.kind = kind
+				g.player.ranks = [1, 1, 1]
+				g.player.skill_points = 0
+				g.player.max_hp = g.Data.hero_max_hp(kind, int(g.player.level))
+				g.player.hp = g.player.max_hp
+				g.player.alive = true
+				g.player.pos = stage
+				g.player.facing = Vector2(1.0, 0.0)
+				g.player.face_sign = 1
+				g.player.cd = [0.0, 0.0, 0.0]
+				g.player.atk_cd = 0.0
+				g._spawn_minion(1, "melee", stage + Vector2(40.0, 0.0), 1.0, 1.0, [])
+				var dm = g.minions[g.minions.size() - 1]
+				dm.hp = 99999.0
+				dm.max_hp = 99999.0
+				dm.aggro = 0.0
+				dm.atk_cd = 1e9
+				g.cam_pos = g._camera_target()
+				g._update_camera(0.0)
+				g._touch_down(0, atk_btn)
+				g._touch_up(0, atk_btn)
+				_advance(0.12)
+				await _shot(str(kind))
+		"leveling":
+			# Skill leveling UI: L1 with banked point, padlocks and "+" badges;
+			# then spend points to level 6; then toggle AUTO with T.
+			g.start_match()
+			g.wave_timer = 1e9
+			g.minions.clear()
+			g.debug_freeze_bots = true
+			g.player.pos = Vector2(900.0, 180.0)
+			g.cam_pos = g._camera_target()
+			g._update_camera(0.0)
+			_advance(0.4)
+			await _shot("l1")
+			var need: float = 0.0
+			for lv in range(1, 6):
+				need += g.Data.xp_needed(lv)
+			g._add_xp(g.player, need)
+			g._upgrade_skill(0)
+			g._upgrade_skill(0)
+			g._upgrade_skill(0)
+			g._upgrade_skill(1)
+			g._upgrade_skill(2)
+			_advance(0.15)
+			await _shot("spend")
+			g._key_down(KEY_T)
+			_advance(0.12)
+			await _shot("auto")
 		"pause":
 			g.start_match()
 			_advance(24.0)
@@ -169,14 +240,14 @@ func _run() -> void:
 		"ended":
 			g.debug_autoplay = true
 			g.start_match()
-			_advance_until_ended(20.0 * 60.0)
+			_advance_until_ended(25.0 * 60.0)
 			_advance(1.0)
 			await _shot("ended")
 		"victory":
 			# layout check only: reuse the ended state but present it as a player win
 			g.debug_autoplay = true
 			g.start_match()
-			_advance_until_ended(20.0 * 60.0)
+			_advance_until_ended(25.0 * 60.0)
 			g.winner = 0
 			g.player.kills = 6
 			g.player.assists = 4

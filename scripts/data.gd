@@ -6,7 +6,16 @@ const WORLD := Vector2(1920.0, 360.0)
 const BLUE := 0
 const RED := 1
 const TEAM_NAMES := ["BLUE", "RED"]
-const MAX_LEVEL := 9
+const MAX_LEVEL := 15
+
+# --- skill leveling (MLBB-style) ---
+# Every hero level grants one skill point (15 total at level 15). Skills 1 and
+# 2 hold up to 6 ranks each; the ultimate holds 3 ranks and unlocks one rank at
+# hero levels 4, 8 and 12. Skills 1 and 2 are both learnable from level 1.
+const SKILL_MAX_RANKS := [6, 6, 3]
+const ULT_LEVELS := [4, 8, 12]
+# Default auto-level plan: one entry per hero level (index 0 = level 1).
+const SKILL_ORDER := [0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 1, 2, 1, 1, 1]
 
 # --- palette (UI + world markers) ---
 const TEAM_COLOR := [Color(0.247, 0.549, 1.0), Color(1.0, 0.353, 0.29)]
@@ -55,8 +64,24 @@ const MINION_ROUTE := [
 	Vector2(1662.0, 184.0),
 ]
 const WALK_LANE_HALF := 47.0
-const WALK_Y_MIN := 112.0
-const WALK_Y_MAX := 248.0
+# Heroes and minions may roam the whole lane band, including the grass between
+# the lane strip and the forest edge. The winding river blocks movement except
+# across the bridge deck (see tools/gen_bg.py for the matching art geometry).
+const WALK_X_MIN := 24.0
+const WALK_X_MAX := 1896.0
+const WALK_Y_MIN := 100.0
+const WALK_Y_MAX := 256.0
+const RIVER_R := 23.0
+# Bridge deck plus outer rail footprint (art: deck y 167..229, rails x 912..1004).
+const BRIDGE_DECK := Rect2(912.0, 167.0, 92.0, 63.0)
+
+
+static func river_center(y: float) -> float:
+	return 958.0 + 9.0 * sin(y * 0.034) + 3.5 * sin(y * 0.085 + 1.0)
+
+
+static func river_half_width(y: float) -> float:
+	return RIVER_R + 2.2 * sin(y * 0.05 + 0.7)
 
 # --- minion waves ---
 # Waves spawn every 30 s starting at 0:10 (0:40, 1:10, ...). Base minion speeds
@@ -136,10 +161,11 @@ const HEROES := {
 		"hp": 550.0, "hp_lvl": 76.0, "atk": 27.0, "atk_lvl": 4.4, "reach": 110.0, "reach_enh": 160.0, "rate": 0.66,
 		"speed": 88.0, "proj": "arrow", "radius": 7.0,
 		"bot": {"engage": 112.0, "retreat": 0.30, "skill_range": 150.0},
+		"level_order": SKILL_ORDER,
 		"skills": [
-			{"name": "THORN SHOT", "type": "line", "cd": 5.0, "range": 160.0, "width": 12.0, "speed": 340.0, "dmg": 62.0, "dmg_lvl": 17.0, "pierce": true, "color": Color(0.72, 0.94, 0.44), "core": Color(0.95, 1.0, 0.8)},
-			{"name": "VINE DASH", "type": "dash", "cd": 7.0, "range": 88.0, "width": 16.0, "dmg": 30.0, "dmg_lvl": 9.0, "color": Color(0.36, 0.81, 0.35)},
-			{"name": "BLOOM BURST", "type": "aoe", "cd": 11.0, "range": 120.0, "radius": 40.0, "delay": 0.5, "dmg": 60.0, "dmg_lvl": 15.0, "slow": 0.35, "slow_time": 1.5, "color": Color(1.0, 0.847, 0.29)},
+			{"name": "THORN SHOT", "type": "line", "cd": 5.0, "range": 160.0, "width": 12.0, "speed": 340.0, "dmg_ranks": [62.0, 84.0, 106.0, 128.0, 150.0, 172.0], "pierce": true, "color": Color(0.72, 0.94, 0.44), "core": Color(0.95, 1.0, 0.8)},
+			{"name": "VINE DASH", "type": "dash", "cd": 7.0, "range": 88.0, "width": 16.0, "dmg_ranks": [30.0, 42.0, 54.0, 66.0, 78.0, 90.0], "color": Color(0.36, 0.81, 0.35)},
+			{"name": "BLOOM BURST", "type": "aoe", "cd": 11.0, "range": 120.0, "radius": 40.0, "delay": 0.5, "dmg_ranks": [60.0, 115.0, 175.0], "slow": 0.35, "slow_time": 1.5, "color": Color(1.0, 0.847, 0.29)},
 		],
 	},
 	"ember": {
@@ -147,10 +173,11 @@ const HEROES := {
 		"hp": 680.0, "hp_lvl": 94.0, "atk": 31.0, "atk_lvl": 5.0, "reach": 34.0, "reach_enh": 108.0, "rate": 0.62,
 		"speed": 92.0, "proj": "", "radius": 7.0,
 		"bot": {"engage": 46.0, "retreat": 0.30, "skill_range": 56.0},
+		"level_order": SKILL_ORDER,
 		"skills": [
-			{"name": "FLAME SLASH", "type": "slash", "cd": 4.5, "range": 58.0, "arc": 110.0, "dmg": 58.0, "dmg_lvl": 16.0, "color": Color(1.0, 0.52, 0.25)},
-			{"name": "BLAZE DASH", "type": "dash", "cd": 7.5, "range": 96.0, "width": 18.0, "dmg": 42.0, "dmg_lvl": 11.0, "color": Color(1.0, 0.45, 0.2)},
-			{"name": "CINDER RING", "type": "self_aoe", "cd": 10.0, "radius": 62.0, "delay": 0.18, "dmg": 64.0, "dmg_lvl": 16.0, "slow": 0.30, "slow_time": 1.5, "color": Color(1.0, 0.6, 0.25)},
+			{"name": "FLAME SLASH", "type": "slash", "cd": 4.5, "range": 58.0, "arc": 110.0, "dmg_ranks": [58.0, 78.0, 98.0, 118.0, 138.0, 158.0], "color": Color(1.0, 0.52, 0.25)},
+			{"name": "BLAZE DASH", "type": "dash", "cd": 7.5, "range": 96.0, "width": 18.0, "dmg_ranks": [42.0, 55.0, 68.0, 81.0, 94.0, 107.0], "color": Color(1.0, 0.45, 0.2)},
+			{"name": "CINDER RING", "type": "self_aoe", "cd": 10.0, "radius": 62.0, "delay": 0.18, "dmg_ranks": [64.0, 122.0, 184.0], "slow": 0.30, "slow_time": 1.5, "color": Color(1.0, 0.6, 0.25)},
 		],
 	},
 	"tide": {
@@ -158,10 +185,11 @@ const HEROES := {
 		"hp": 590.0, "hp_lvl": 82.0, "atk": 24.0, "atk_lvl": 4.0, "reach": 104.0, "reach_enh": 132.0, "rate": 0.72,
 		"speed": 86.0, "proj": "orb", "radius": 7.0,
 		"bot": {"engage": 104.0, "retreat": 0.34, "skill_range": 140.0},
+		"level_order": SKILL_ORDER,
 		"skills": [
-			{"name": "TIDE BOLT", "type": "line", "cd": 4.5, "range": 155.0, "width": 14.0, "speed": 300.0, "dmg": 62.0, "dmg_lvl": 17.0, "pierce": false, "color": Color(0.33, 0.66, 0.94), "core": Color(0.8, 0.97, 1.0)},
-			{"name": "WAVE STEP", "type": "dash", "cd": 8.0, "range": 78.0, "width": 16.0, "dmg": 18.0, "dmg_lvl": 5.0, "shield": 50.0, "shield_lvl": 12.0, "shield_time": 2.5, "color": Color(0.45, 0.85, 1.0)},
-			{"name": "EBB AND FLOW", "type": "heal", "cd": 14.0, "radius": 86.0, "heal": 55.0, "heal_lvl": 16.0, "color": Color(0.45, 0.95, 0.8)},
+			{"name": "TIDE BOLT", "type": "line", "cd": 4.5, "range": 155.0, "width": 14.0, "speed": 300.0, "dmg_ranks": [62.0, 84.0, 106.0, 128.0, 150.0, 172.0], "pierce": false, "color": Color(0.33, 0.66, 0.94), "core": Color(0.8, 0.97, 1.0)},
+			{"name": "WAVE STEP", "type": "dash", "cd": 8.0, "range": 78.0, "width": 16.0, "dmg_ranks": [18.0, 25.0, 32.0, 39.0, 46.0, 53.0], "shield_ranks": [50.0, 72.0, 94.0, 116.0, 138.0, 160.0], "shield_time": 2.5, "color": Color(0.45, 0.85, 1.0)},
+			{"name": "EBB AND FLOW", "type": "heal", "cd": 14.0, "radius": 86.0, "heal_ranks": [55.0, 115.0, 180.0], "color": Color(0.45, 0.95, 0.8)},
 		],
 	},
 }
@@ -226,8 +254,24 @@ static func hero_range_text(kind: String, enhanced: bool = true) -> String:
 	return s + "U"
 
 
+## Per-rank skill value for `key` ("dmg", "shield" or "heal") from a skill's
+## `<key>_ranks` array. Rank is 1-based; rank <= 0 or a missing table returns 0.
+static func skill_rank_value(sk: Dictionary, key: String, rank: int) -> float:
+	if rank <= 0:
+		return 0.0
+	var arr = sk.get(key + "_ranks", null)
+	if arr == null or arr.size() == 0:
+		return 0.0
+	var idx: int = mini(rank, arr.size()) - 1
+	return float(arr[idx])
+
+
+## XP required to advance from `level` to `level + 1`. The curve is linear
+## (80 XP for level 2 up to 310 XP for level 15, 3850 XP in total), tuned so
+## autoplay matches still finish in roughly the old 8-16 minute window with 15
+## levels and rank-based skills instead of level-scaled skills.
 static func xp_needed(level: int) -> float:
-	return 110.0 + 80.0 * float(level - 1)
+	return 80.0 + 30.0 * float(level - 1)
 
 
 static func hero_max_hp(kind: String, level: int) -> float:
@@ -254,24 +298,36 @@ static func minion_speed_mult(t: float) -> float:
 	return minf(m, MINION_SPEED_MAX_MULT)
 
 
+const TUTORIAL_LINES := [
+	"TAP SKILL: AUTO-AIM",
+	"DRAG: AIM  X: CANCEL",
+	"TAP SWORD: ATTACK",
+	"TAP +: LEARN SKILL",
+]
+
+
 ## Shared HUD layout in logical viewport coordinates (also used for touch hit-tests).
-## Top-left: minimap + hero card. Top-centre: clock + team kills. Top-right: gold/KDA
-## with the pause button fused to its right edge. Bottom-left: fixed joystick.
-## Bottom-right: sword button with three skills arcing around it and the hero /
-## structure target helpers tucked beside it. All coordinates are logical pixels
-## and fit both 480x270 (16:9) and 600x270 (20:9).
+## Top-left: minimap + hero card + POINTS / AUTO skill-level strip. Top-centre:
+## clock + team kills. Top-right: gold/KDA with the pause button fused to its right
+## edge. Bottom-left: joystick pulled inward for thumb reach. Bottom-right: sword
+## button with three skills arcing around it, hero / structure target helpers and
+## per-skill "+" upgrade badges. A wide clear gap runs between the two bottom
+## clusters for the aim pill, pref banner and tutorial. All coordinates are logical
+## pixels and fit both 480x270 (16:9) and 600x270 (20:9).
 static func hud_layout(vp: Vector2) -> Dictionary:
 	var w: float = vp.x
 	var h: float = vp.y
-	var atk := Vector2(w - 52.0, h - 50.0)
+	var atk := Vector2(w - 88.0, h - 72.0)
 	var skills := [atk + Vector2(-62.0, 21.0), atk + Vector2(-55.0, -34.0), atk + Vector2(4.0, -65.0)]
 	return {
 		"minimap": Rect2(4.0, 4.0, 126.0, 28.0),
 		"hero_card": Rect2(4.0, 35.0, 126.0, 40.0),
+		"sp": Rect2(4.0, 79.0, 56.0, 16.0),
+		"auto": Rect2(64.0, 79.0, 66.0, 16.0),
 		"score": Rect2(round(w * 0.5 - 66.0), 4.0, 132.0, 30.0),
 		"info": Rect2(w - 104.0, 4.0, 76.0, 30.0),
 		"pause": Rect2(w - 28.0, 4.0, 24.0, 30.0),
-		"joy": Vector2(54.0, h - 54.0),
+		"joy": Vector2(88.0, h - 72.0),
 		"joy_r": 40.0,
 		"joy_knob": 18.0,
 		"joy_travel": 23.0,
@@ -283,8 +339,12 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"helmet_r": 12.0,
 		"tower": atk + Vector2(29.0, -33.0),
 		"tower_r": 12.0,
-		"cancel": Vector2(w - 48.0, 84.0),
+		"up_off": Vector2(14.5, -14.5),
+		"up_r": 9.0,
+		"up_vis": 7.0,
+		"cancel": Vector2(w - 48.0, 76.0),
 		"cancel_r": 22.0,
+		"bottom_cx": w * 0.5 - 16.0,
 		"start": Rect2(w * 0.5 - 64.0, h * 0.645, 128.0, 28.0),
 		"resume": Rect2(w * 0.5 - 58.0, h * 0.5 + 4.0, 116.0, 24.0),
 		"restart": Rect2(w * 0.5 - 58.0, h * 0.5 + 34.0, 116.0, 24.0),
