@@ -23,6 +23,11 @@ const ASSIST_EXTEND := 84.0
 const ATK_BUFFER_TIME := 0.32
 # Seconds the basic-attack range circle stays visible after a sword tap.
 const ATK_RANGE_TIME := 0.65
+# Deterministic 60 Hz simulation tick (decoupled from render frame rate).
+const SIM_DT := 1.0 / 60.0
+const SIM_MAX_STEPS := 6
+# Spatial hash cell size for the unit overlap / soft-separation pass.
+const SEP_CELL := 32.0
 
 var state: int = State.MENU
 var time := 0.0
@@ -44,8 +49,17 @@ var winner := -1
 var match_over_t := 0.0
 
 var player = null
+# Per-lane waypoint routes: routes_blue[lane] (blue base -> red core) and
+# routes_red[lane] (red base -> blue core), lane order top/mid/bottom.
+var routes_blue: Array = []
+var routes_red: Array = []
+var lane_centers: Array = []
+# Compatibility aliases for the middle lane (debug/tests from the 1-lane build).
 var route_blue: Array = []
 var route_red: Array = []
+var sim_rng := RandomNumberGenerator.new()
+var _sim_accum := 0.0
+var _super_announce_w := 0
 
 # nodes
 var cam: Camera2D = null
@@ -163,55 +177,67 @@ func _next_id() -> int:
 
 
 func _build_lane_segments() -> void:
+	lane_centers = Data.lane_centerlines()
 	lane_segs.clear()
-	for i in range(Data.LANE_POINTS.size() - 1):
-		var a: Vector2 = Data.LANE_POINTS[i]
-		var b: Vector2 = Data.LANE_POINTS[i + 1]
-		var d: Vector2 = b - a
-		lane_segs.append([a.x, a.y, d.x, d.y, 1.0 / (d.x * d.x + d.y * d.y)])
+	for lane in range(3):
+		var pts: Array = lane_centers[lane]
+		for i in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var d: Vector2 = b - a
+			lane_segs.append([a.x, a.y, d.x, d.y, 1.0 / maxf(0.0001, d.x * d.x + d.y * d.y), lane])
 
 
-func _dist_to_lane(p: Vector2) -> float:
+## Closest point on the lane network (or a single lane when lane >= 0). Returns
+## {dist, point, dir, lane}; dir points along the lane from blue base to red base.
+func _nearest_lane_info(p: Vector2, lane: int = -1) -> Dictionary:
 	var best := 1e12
+	var best_pt := p
+	var best_dir := Vector2.RIGHT
+	var best_lane: int = 0
 	for s in lane_segs:
-		var dx: float = p.x - s[0]
-		var dy: float = p.y - s[1]
-		var t: float = (dx * s[2] + dy * s[3]) * s[4]
+		if lane >= 0 and int(s[5]) != lane:
+			continue
+		var dx: float = p.x - float(s[0])
+		var dy: float = p.y - float(s[1])
+		var t: float = (dx * float(s[2]) + dy * float(s[3])) * float(s[4])
 		t = clampf(t, 0.0, 1.0)
-		var px: float = dx - s[2] * t
-		var py: float = dy - s[3] * t
-		var d2: float = px * px + py * py
+		var px: float = float(s[0]) + float(s[2]) * t
+		var py: float = float(s[1]) + float(s[3]) * t
+		var ddx: float = p.x - px
+		var ddy: float = p.y - py
+		var d2: float = ddx * ddx + ddy * ddy
 		if d2 < best:
 			best = d2
-	return sqrt(best)
+			best_pt = Vector2(px, py)
+			best_dir = Vector2(float(s[2]), float(s[3])).normalized()
+			best_lane = int(s[5])
+	return {"dist": sqrt(best), "point": best_pt, "dir": best_dir, "lane": best_lane}
 
 
-func _lane_y_at(x: float) -> float:
-	var pts: Array = Data.LANE_POINTS
-	for i in range(pts.size() - 1):
-		var a: Vector2 = pts[i]
-		var b: Vector2 = pts[i + 1]
-		if x >= a.x and x <= b.x:
-			var t: float = (x - a.x) / maxf(0.001, b.x - a.x)
-			return lerpf(a.y, b.y, t)
-	if x < pts[0].x:
-		return pts[0].y
-	return pts[pts.size() - 1].y
+func _dist_to_lane(p: Vector2, lane: int = -1) -> float:
+	return float(_nearest_lane_info(p, lane).dist)
 
 
-## Walkable ground: the whole lane band (lane strip, plazas and the grass up to
-## the forest edge) is open. The winding river blocks movement except across the
-## bridge deck, which is kept continuous for every unit radius.
+func _nearest_lane_point(p: Vector2, lane: int = -1) -> Vector2:
+	return _nearest_lane_info(p, lane).point
+
+
+func _nearest_lane_dir(p: Vector2, lane: int = -1) -> Vector2:
+	return _nearest_lane_info(p, lane).dir
+
+
+## Walkable ground: the interior square inside the map border frame is open
+## grass, lanes and plazas. The diagonal river (including its boss pools)
+## blocks movement except across the three stone bridges.
 func _is_walkable(p: Vector2, r: float) -> bool:
 	if p.x < Data.WALK_X_MIN + r or p.x > Data.WALK_X_MAX - r:
 		return false
 	if p.y < Data.WALK_Y_MIN + r or p.y > Data.WALK_Y_MAX - r:
 		return false
-	if Data.BRIDGE_DECK.grow(-r).has_point(p):
+	if Data.on_bridge(p, r):
 		return true
-	if absf(p.x - Data.river_center(p.y)) <= Data.river_half_width(p.y) + 7.0 + r * 0.5:
-		return false
-	return true
+	return not Data.river_water_at(p, r)
 
 
 # ===========================================================================
@@ -223,6 +249,7 @@ func _reset_match() -> void:
 	wave_index = 0
 	wave_timer = Data.FIRST_WAVE_DELAY
 	speed_boost_announced = false
+	_super_announce_w = 0
 	next_id = 1
 	heroes.clear()
 	minions.clear()
@@ -254,30 +281,40 @@ func _reset_match() -> void:
 		skill_flash[i] = 0.0
 		skill_up_flash[i] = 0.0
 	bot_rng.seed = 424242 + match_count * 7919
-	route_blue = Data.MINION_ROUTE.duplicate()
-	route_red = []
-	for i in range(Data.MINION_ROUTE.size() - 2, -1, -1):
-		route_red.append(Data.MINION_ROUTE[i])
-	route_red.append(Vector2(210.0, 183.0))
+	sim_rng.seed = 20260412 + match_count * 104729
+	_sim_accum = 0.0
+	routes_blue = Data.blue_routes()
+	routes_red = Data.red_routes()
+	route_blue = routes_blue[Data.LANE_MID]
+	route_red = routes_red[Data.LANE_MID]
 
 	for sd in Data.STRUCTURES:
 		structures.append({
 			"id": _next_id(), "cls": sd.cls, "kind": sd.cls, "team": sd.team, "tier": int(sd.get("tier", 0)),
+			"lane": int(sd.get("lane", -1)),
 			"pos": sd.pos, "radius": STRUCT_BODY_R, "hp": float(sd.hp), "max_hp": float(sd.hp), "dmg": float(sd.dmg),
 			"range": float(sd.range), "rate": float(sd.rate), "sprite_row": int(sd.sprite_row), "alive": true,
 			"vulnerable": true, "atk_cd": 0.6, "target": null, "aggro_target": null, "aggro_t": 0.0,
 			"is_struct": true, "immune_text_t": -10.0, "face_sign": 1,
 		})
 
-	var blue_spawns := [Vector2(116.0, 180.0), Vector2(124.0, 155.0), Vector2(124.0, 205.0)]
-	var red_spawns := [Vector2(1804.0, 180.0), Vector2(1796.0, 155.0), Vector2(1796.0, 205.0)]
-	player = _make_hero("bramble", 0, blue_spawns[0], true)
-	heroes.append(player)
-	heroes.append(_make_hero("tide", 0, blue_spawns[1], false))
-	heroes.append(_make_hero("ember", 0, blue_spawns[2], false))
-	heroes.append(_make_hero("ember", 1, red_spawns[0], false))
-	heroes.append(_make_hero("tide", 1, red_spawns[1], false))
-	heroes.append(_make_hero("bramble", 1, red_spawns[2], false))
+	# 1-1-1 lane assignment, rotationally symmetric with the 2208x2208 map:
+	# blue is Bramble mid / Tide top / Ember bottom and red is the 180-degree
+	# mirror (Bramble mid / Ember top / Tide bottom), so every matchup is
+	# repeated on the opposite side of the map.
+	var hero_lanes := [Data.LANE_MID, Data.LANE_TOP, Data.LANE_BOT]
+	var blue_roster := ["bramble", "tide", "ember"]
+	var red_roster := ["bramble", "ember", "tide"]
+	for i in range(3):
+		var hb = _make_hero(blue_roster[i], Data.BLUE, Data.HERO_SPAWNS[Data.BLUE][i], i == 0)
+		hb.lane = hero_lanes[i]
+		heroes.append(hb)
+		if i == 0:
+			player = hb
+	for i in range(3):
+		var hr = _make_hero(red_roster[i], Data.RED, Data.HERO_SPAWNS[Data.RED][i], false)
+		hr.lane = hero_lanes[i]
+		heroes.append(hr)
 	_update_vulnerability()
 	cam_pos = _camera_target()
 
@@ -297,6 +334,7 @@ func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dicti
 		"anim_t": 0.0, "attack_anim_t": 0.0, "cast_anim_t": 0.0, "hit_flash_t": 0.0,
 		"ai_state": "lane", "ai_skill_wait": 0.0, "retreat_at": retreat_at, "engage": float(hd.bot.engage),
 		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
+		"lane": Data.LANE_MID, "atk_target": null, "atk_target_t": -99.0,
 	}
 	# Bots (and the debug-autoplay player) start with their level-1 point spent;
 	# a manual player keeps the point so the "+" badges are the first lesson.
@@ -343,7 +381,22 @@ func _process(delta: float) -> void:
 	menu_t += dt
 	cloud_off = fmod(cloud_off + dt * 5.0, 480.0)
 	if state == State.PLAYING:
-		_update_match(dt)
+		# Fixed 60 Hz simulation tick: gameplay is stepped in SIM_DT slices so
+		# physics, minion AI and rewards are deterministic and frame-rate
+		# independent. Leftover time is kept for the next frame.
+		_sim_accum += dt
+		var steps: int = 0
+		while _sim_accum >= SIM_DT - 0.000001 and steps < SIM_MAX_STEPS:
+			_sim_accum -= SIM_DT
+			if _sim_accum < 0.0:
+				_sim_accum = 0.0
+			steps += 1
+			_update_match(SIM_DT)
+			if state != State.PLAYING:
+				_sim_accum = 0.0
+				break
+		if steps >= SIM_MAX_STEPS:
+			_sim_accum = 0.0
 	elif state == State.ENDED:
 		_update_ambient(dt)
 	_update_camera(dt)
@@ -379,9 +432,10 @@ func _update_ambient(dt: float) -> void:
 
 func _update_match(dt: float) -> void:
 	time += dt
-	if not speed_boost_announced and time >= Data.MINION_SPEED_BOOST_TIME:
+	if not speed_boost_announced and time >= 60.0:
+		# Call of Charging: minions begin gaining movement speed every minute.
 		speed_boost_announced = true
-		_add_message("MINION HASTE - LANE SPEED UP", Data.GOLD, 2.6)
+		_add_message("CALL OF CHARGING - MINIONS GROW STRONGER", Data.GOLD, 2.8)
 	wave_timer -= dt
 	if wave_timer <= 0.0:
 		wave_index += 1
@@ -720,7 +774,7 @@ func _entity_velocity(e) -> Vector2:
 	if e.cls == "minion":
 		if not e.alive or not e.moving:
 			return Vector2.ZERO
-		return e.facing.normalized() * float(Data.MINIONS[e.kind].speed) * Data.minion_speed_mult(time) * (1.0 - float(e.slow_amt))
+		return e.facing.normalized() * Data.minion_speed(e.kind, time) * (1.0 - float(e.slow_amt))
 	return Vector2.ZERO
 
 
@@ -832,6 +886,12 @@ func _unit_label(u) -> String:
 	if u.cls == "minion":
 		if u.kind == "siege":
 			return "SIEGE ENGINE"
+		if u.kind == "super":
+			return "SUPER MINION"
+		if u.kind == "caster":
+			return "LANCER MINION"
+		if u.kind == "melee":
+			return "INFANTRY MINION"
 		return str(u.kind).to_upper() + " MINION"
 	if u.get("is_struct", false):
 		return "TOWER" if u.cls == "tower" else "CORE"
@@ -946,13 +1006,16 @@ func _screen_to_world(sp: Vector2) -> Vector2:
 func _camera_target() -> Vector2:
 	var vp: Vector2 = _vp()
 	if state == State.MENU:
-		var t: float = menu_t * 0.25
-		return Vector2(500.0 + sin(t * 0.33) * 210.0, 176.0 + sin(t * 0.45) * 5.0)
-	# The camera locks its vertical position at the lane centre during play (alive
-	# or dead) so walking never bobs the screen; horizontal follow stays smooth.
-	var target := Vector2(960.0, 180.0)
+		# Slow showcase pan across the blue half of the square map.
+		var t: float = menu_t * 0.22
+		var mt := Vector2(560.0 + sin(t * 0.33) * 160.0, 1620.0 + cos(t * 0.27) * 130.0)
+		mt.x = clampf(mt.x, vp.x * 0.5, Data.WORLD.x - vp.x * 0.5)
+		mt.y = clampf(mt.y, vp.y * 0.5, Data.WORLD.y - vp.y * 0.5)
+		return mt
+	# Free 2D follow camera clamped to the world bounds.
+	var target := Data.WORLD * 0.5
 	if player != null:
-		target = Vector2(player.pos.x, 180.0)
+		target = player.pos
 	target.x = clampf(target.x, vp.x * 0.5, Data.WORLD.x - vp.x * 0.5)
 	if vp.x >= Data.WORLD.x:
 		target.x = Data.WORLD.x * 0.5
@@ -981,65 +1044,78 @@ func _update_camera(dt: float) -> void:
 
 
 func _update_vulnerability() -> void:
-	# Towers fall in tier order: 0 (outer) -> 1 (middle) -> 2 (inner) -> core.
-	# A tower is exposed when no lower-tier tower on its team is still alive;
-	# the core unlocks once every tower on its team is down.
-	var lowest := [99, 99]
-	for s in structures:
-		if s.alive and s.cls == "tower":
-			lowest[s.team] = mini(lowest[s.team], int(s.tier))
+	# Per-lane tower chain: tier 0 (outer) -> 1 (middle) -> 2 (inner). A tower
+	# is exposed when no lower-tier tower in its lane is still standing. The
+	# core unlocks as soon as ANY inner (tier 2) tower of that team falls.
+	var lowest := [[99, 99, 99], [99, 99, 99]]
+	var core_exposed := [false, false]
 	for s in structures:
 		if s.cls == "tower":
-			s.vulnerable = int(s.tier) <= int(lowest[s.team])
+			var tm: int = int(s.team)
+			var ln: int = clampi(int(s.lane), 0, 2)
+			if s.alive:
+				lowest[tm][ln] = mini(int(lowest[tm][ln]), int(s.tier))
+			if int(s.tier) == 2 and not s.alive:
+				core_exposed[tm] = true
+	for s in structures:
+		if s.cls == "tower":
+			s.vulnerable = int(s.tier) <= int(lowest[int(s.team)][clampi(int(s.lane), 0, 2)])
 		elif s.cls == "core":
-			s.vulnerable = int(lowest[s.team]) == 99
+			s.vulnerable = core_exposed[int(s.team)]
+
+
+## True when the opposing team has already destroyed the inner (tier 2) tower
+## guarding `lane` for `team`, which unlocks super minions in that lane's waves.
+func _super_minions_for(team: int, lane: int) -> bool:
+	for s in structures:
+		if s.cls == "tower" and int(s.team) == int(team) and int(s.lane) == int(lane) and int(s.tier) == 2:
+			return not s.alive
+	return false
 
 
 func _spawn_wave() -> void:
 	var w: int = wave_index
-	# destroying an enemy tower empowers your future waves (snowball / closing tool)
-	var empower := [0, 0]
-	for s in structures:
-		if s.alive or s.cls != "tower":
-			continue
-		empower[1 - s.team] += 1
-	var siege_wave: bool = w % 3 == 0
-	if siege_wave:
-		_add_message("SIEGE WAVE INCOMING", Data.GOLD, 2.4)
-	var y_off := [-11.0, 1.0, 12.0, -5.0, 7.0, -3.0, 5.0]
+	var hp_mult: float = Data.minion_wave_hp_mult(w, time)
+	var dmg_mult: float = Data.minion_wave_dmg_mult(w, time)
+	var gold_mult: float = Data.minion_gold_mult(time)
+	var announced_super := false
 	for team in range(2):
-		var tl: int = int(empower[team])
-		var hp_mult: float = (1.0 + 0.05 * float(w - 1)) * (1.0 + 0.20 * float(tl))
-		var dmg_mult: float = (1.0 + 0.03 * float(w - 1)) * (1.0 + 0.10 * float(tl))
-		var kinds := ["melee", "melee", "melee", "caster"]
-		if siege_wave:
-			kinds.append("siege")
-		if tl >= 1:
-			kinds.append("siege")
-		if tl >= 2:
-			kinds.append("melee")
-		if tl >= 3:
-			kinds.append("siege")
-		var dirn: float = 1.0 if team == Data.BLUE else -1.0
-		var base_x: float = 236.0 if team == Data.BLUE else 1696.0
-		var route: Array = route_blue if team == Data.BLUE else route_red
-		for i in range(kinds.size()):
-			var kind: String = kinds[i]
-			var y: float = 180.0 + float(y_off[i % y_off.size()])
-			var x: float = base_x + dirn * (float(i) * 9.0 - 12.0)
-			_spawn_minion(team, kind, Vector2(x, y), hp_mult, dmg_mult, route)
+		for lane in range(3):
+			var has_super: bool = _super_minions_for(1 - team, lane)
+			var spawn: Vector2 = Data.MINION_SPAWNS[team][lane]
+			var route: Array = routes_blue[lane] if team == Data.BLUE else routes_red[lane]
+			var dir: Vector2 = Vector2(1.0 if team == Data.BLUE else -1.0, 0.0)
+			if route.size() >= 2:
+				dir = (Vector2(route[1]) - spawn).normalized()
+			var perp := Vector2(-dir.y, dir.x)
+			# Formation: 3 melee (Infantry) front, 2 lancers behind, 1 siege
+			# (Cannon) in the rear, and the Super Minion behind them.
+			var lat := [-12.0, 0.0, 12.0]
+			for i in range(3):
+				_spawn_minion(team, "melee", spawn + perp * float(lat[i]), hp_mult, dmg_mult, route, lane, gold_mult)
+			for i in range(2):
+				_spawn_minion(team, "caster", spawn - dir * 13.0 + perp * (-7.5 + 15.0 * float(i)), hp_mult, dmg_mult, route, lane, gold_mult)
+			_spawn_minion(team, "siege", spawn - dir * 27.0, hp_mult, dmg_mult, route, lane, gold_mult)
+			if has_super:
+				_spawn_minion(team, "super", spawn - dir * 42.0, hp_mult, dmg_mult, route, lane, gold_mult)
+				announced_super = true
+	if announced_super and _super_announce_w != w:
+		_super_announce_w = w
+		_add_message("SUPER MINION MARCHING TO LANE", Data.GOLD, 2.2)
+	if w == 1:
+		_add_message("MINIONS HAVE SPAWNED", Data.UI_DIM, 2.2)
 
 
-func _spawn_minion(team: int, kind: String, pos: Vector2, hp_mult: float, dmg_mult: float, route: Array) -> void:
+func _spawn_minion(team: int, kind: String, pos: Vector2, hp_mult: float, dmg_mult: float, route: Array, lane: int = -1, gold_mult: float = 1.0) -> void:
 	var md: Dictionary = Data.MINIONS[kind]
 	var hp: float = float(md.hp) * hp_mult
 	minions.append({
-		"id": _next_id(), "cls": "minion", "kind": kind, "team": team, "pos": pos, "radius": float(md.radius),
+		"id": _next_id(), "cls": "minion", "kind": kind, "team": team, "lane": lane, "pos": pos, "radius": float(md.radius),
 		"hp": hp, "max_hp": hp, "dmg": float(md.dmg) * dmg_mult, "reach": float(md.reach), "aggro": float(md.aggro),
-		"rate": float(md.rate), "speed": float(md.speed), "gold": int(md.gold), "xp": int(md.xp), "proj": md.proj,
+		"rate": float(md.rate), "speed": float(md.speed), "gold": int(round(float(md.gold) * gold_mult)), "xp": int(md.xp), "proj": md.proj,
 		"struct_mult": float(md.struct_mult), "sheet_row": int(md.sheet_row), "alive": true, "atk_cd": 0.3,
-		"target": null, "wp": 0, "route": route, "facing": Vector2(1.0 if team == Data.BLUE else -1.0, 0.0),
-		"face_sign": 1 if team == Data.BLUE else -1, "moving": false, "anim_t": bot_rng.randf_range(0.0, 1.0),
+		"target": null, "state": Data.MINION_STATE_MARCH, "wp": 0, "route": route, "facing": Vector2(1.0 if team == Data.BLUE else -1.0, 0.0),
+		"face_sign": 1 if team == Data.BLUE else -1, "moving": false, "anim_t": sim_rng.randf_range(0.0, 1.0),
 		"slow_t": 0.0, "slow_amt": 0.0, "hit_flash_t": 0.0,
 	})
 
@@ -1132,8 +1208,10 @@ func _deflect_structures(e, disp: Vector2) -> Vector2:
 			if t.dot(disp) < 0.0:
 				t = -t
 			if absf(t.dot(disp)) < 0.06 * disp.length():
-				var want_y: float = _lane_y_at(e.pos.x)
-				if absf(want_y - e.pos.y) > 2.0 and t.y * signf(want_y - e.pos.y) < 0.0:
+				# prefer the tangent side heading back toward the lane centre
+				var lane: int = int(e.get("lane", -1))
+				var lp: Vector2 = _nearest_lane_point(e.pos, lane)
+				if t.dot(e.pos - lp) > 0.0:
 					t = -t
 			nd = t * disp.length()
 		disp = nd
@@ -1272,6 +1350,8 @@ func _respawn_hero(h) -> void:
 	h.ai_state = "lane"
 	h.ai_skill_wait = 0.4
 	h.target = null
+	h.atk_target = null
+	h.atk_target_t = -99.0
 	h.move = Vector2.ZERO
 	h.attack_pref = 0
 	_add_fx({"type": "ring", "pos": h.pos, "color": Color(0.75, 0.95, 1.0), "t": 0.0, "dur": 0.5, "r0": 4.0, "r1": 30.0, "w": 2.0})
@@ -1282,24 +1362,70 @@ func _respawn_hero(h) -> void:
 # ===========================================================================
 # minions
 # ===========================================================================
+## True when enemy hero `eh` has recently landed a basic attack on an allied hero.
+func _hero_busy_attacking_ally(m, eh) -> bool:
+	if eh == null or eh.get("cls", "") != "hero" or eh.team == m.team or not eh.alive:
+		return false
+	var tgt = eh.get("atk_target", null)
+	if tgt == null or not tgt.alive or tgt.get("cls", "") != "hero":
+		return false
+	if int(tgt.team) != int(m.team):
+		return false
+	var at: float = float(eh.get("atk_target_t", -99.0))
+	return at >= 0.0 and time - at <= Data.HERO_ATTACK_TRACK_TIME
+
+
+## Strict-priority target selection inside the minion's aggro range:
+##   1. enemy hero currently attacking an allied hero
+##   2. closest enemy minion
+##   3. closest enemy hero
+##   4. enemy turret / core (vulnerable only)
 func _minion_pick_target(m):
+	if float(m.aggro) <= 0.0:
+		return null
+	var aggro: float = float(m.aggro)
+	# 1) enemy hero attacking an allied hero
 	var best = null
 	var best_d := 1e9
-	for lst in [heroes, minions]:
-		for e in lst:
-			if e.team == m.team or not e.alive:
-				continue
-			var d: float = e.pos.distance_to(m.pos)
-			if d <= float(m.aggro) + float(e.radius) and d < best_d:
-				best = e
-				best_d = d
+	for eh in heroes:
+		if eh.team == m.team or not eh.alive:
+			continue
+		var d: float = eh.pos.distance_to(m.pos)
+		if d > aggro + float(eh.radius):
+			continue
+		if _hero_busy_attacking_ally(m, eh) and d < best_d:
+			best = eh
+			best_d = d
+	if best != null:
+		return best
+	# 2) closest enemy minion
+	for em in minions:
+		if em.team == m.team or not em.alive:
+			continue
+		var d2: float = em.pos.distance_to(m.pos)
+		if d2 <= aggro + float(em.radius) and d2 < best_d:
+			best = em
+			best_d = d2
+	if best != null:
+		return best
+	# 3) closest enemy hero
+	for eh in heroes:
+		if eh.team == m.team or not eh.alive:
+			continue
+		var d3: float = eh.pos.distance_to(m.pos)
+		if d3 <= aggro + float(eh.radius) and d3 < best_d:
+			best = eh
+			best_d = d3
+	if best != null:
+		return best
+	# 4) enemy turret / core
 	for s in structures:
 		if s.team == m.team or not s.alive or not s.vulnerable:
 			continue
-		var d: float = s.pos.distance_to(m.pos)
-		if d <= float(m.aggro) + float(s.radius) + 24.0 and d < best_d:
+		var d4: float = s.pos.distance_to(m.pos)
+		if d4 <= aggro + float(s.radius) + 24.0 and d4 < best_d:
 			best = s
-			best_d = d
+			best_d = d4
 	return best
 
 
@@ -1313,15 +1439,29 @@ func _update_minions(dt: float) -> void:
 			m.slow_t -= dt
 			if m.slow_t <= 0.0:
 				m.slow_amt = 0.0
-		if m.target != null:
+		if m.hit_flash_t > 0.0:
+			m.hit_flash_t = maxf(0.0, m.hit_flash_t - dt)
+		# --- strict aggro 2-state FSM: MARCH <-> COMBAT -------------------
+		var pick = _minion_pick_target(m)
+		if pick != null:
+			m.target = pick
+			m.state = Data.MINION_STATE_COMBAT
+		elif m.target != null:
 			var tc = m.target
-			if not tc.alive or tc.pos.distance_to(m.pos) > float(m.aggro) + float(tc.radius) + 34.0:
+			var valid: bool = tc.alive and not (tc.get("is_struct", false) and not tc.vulnerable)
+			# Leash a little past aggro range so chasing minions do not jitter
+			# at the edge; leaving both aggro and leash drops back to MARCH.
+			var leash: float = float(m.aggro) + float(tc.radius) + Data.MINION_LEASH_EXTRA
+			if tc.get("is_struct", false):
+				leash += 26.0
+			if not valid or tc.pos.distance_to(m.pos) > leash:
 				m.target = null
 		if m.target == null:
-			m.target = _minion_pick_target(m)
+			m.state = Data.MINION_STATE_MARCH
 		var moved := false
 		var t = m.target
-		if t != null:
+		var mv_speed: float = Data.minion_speed(m.kind, time) * (1.0 - float(m.slow_amt))
+		if t != null and m.state == Data.MINION_STATE_COMBAT:
 			var center_d: float = t.pos.distance_to(m.pos)
 			if center_d <= float(m.reach) + float(t.radius):
 				if center_d > 0.5:
@@ -1334,12 +1474,12 @@ func _update_minions(dt: float) -> void:
 						dmg *= float(m.struct_mult)
 					if m.proj == "":
 						_deal_damage(m, t, dmg, "basic", true)
-						_add_fx({"type": "hit", "pos": Vector2(lerpf(m.pos.x, t.pos.x, 0.62), lerpf(m.pos.y, t.pos.y, 0.62) - 6.0), "color": Color(1.0, 0.95, 0.8), "t": 0.0, "dur": 0.1, "size": 0.7})
+						_add_fx({"type": "hit", "pos": Vector2(lerpf(m.pos.x, t.pos.x, 0.62), lerpf(m.pos.y, t.pos.y, 0.62)) - Vector2(0.0, 6.0), "color": Color(1.0, 0.95, 0.8), "t": 0.0, "dur": 0.1, "size": 0.7})
 					else:
 						_spawn_minion_projectile(m, t, dmg)
 			else:
 				var dir: Vector2 = (t.pos - m.pos) / center_d
-				_move_entity(m, dir * float(m.speed) * Data.minion_speed_mult(time) * (1.0 - float(m.slow_amt)) * dt)
+				_move_entity(m, dir * mv_speed * dt)
 				m.facing = dir
 				m.moving = true
 				moved = true
@@ -1353,10 +1493,14 @@ func _update_minions(dt: float) -> void:
 				var ln: float = dirw.length()
 				if ln > 1.0:
 					dirw = dirw / ln
-					_move_entity(m, dirw * float(m.speed) * Data.minion_speed_mult(time) * (1.0 - float(m.slow_amt)) * dt)
+					_move_entity(m, dirw * mv_speed * dt)
 					m.facing = dirw
 					m.moving = true
 					moved = true
+				else:
+					m.moving = false
+			else:
+				m.moving = false
 		if m.facing.x > 0.1:
 			m.face_sign = 1
 		elif m.facing.x < -0.1:
@@ -1475,6 +1619,7 @@ func _update_zones(dt: float) -> void:
 
 
 func _resolve_overlaps() -> void:
+	# --- structures push units out of their bodies (20 x units, cheap) ---
 	for s in structures:
 		if not s.alive:
 			continue
@@ -1490,6 +1635,7 @@ func _resolve_overlaps() -> void:
 					var np: Vector2 = s.pos + dirv * min_d
 					if _is_walkable(np, float(u.radius)):
 						u.pos = np
+	# --- unit vs unit: spatial hash grid so cost stays linear with army size ---
 	var units: Array = []
 	for h in heroes:
 		if h.alive:
@@ -1497,23 +1643,49 @@ func _resolve_overlaps() -> void:
 	for m in minions:
 		if m.alive:
 			units.append(m)
-	for i in range(units.size()):
-		var a = units[i]
-		for j in range(i + 1, units.size()):
-			var b = units[j]
-			var min_d2: float = (float(a.radius) + float(b.radius)) * 0.85
-			var dv2: Vector2 = b.pos - a.pos
-			var d2: float = dv2.length()
-			if d2 < min_d2 and d2 > 0.001:
-				var push: Vector2 = dv2 / d2 * (min_d2 - d2) * 0.5
-				var wa: float = 0.35 if a.cls == "hero" else 0.65
-				var wb: float = 0.35 if b.cls == "hero" else 0.65
-				var npa: Vector2 = a.pos - push * wa
-				var npb: Vector2 = b.pos + push * wb
-				if _is_walkable(npa, float(a.radius)):
-					a.pos = npa
-				if _is_walkable(npb, float(b.radius)):
-					b.pos = npb
+	var grid: Dictionary = {}
+	for a in units:
+		var ra: float = float(a.radius)
+		var cell := Vector2i(int(floor(a.pos.x / SEP_CELL)), int(floor(a.pos.y / SEP_CELL)))
+		for gx in range(cell.x - 1, cell.x + 2):
+			for gy in range(cell.y - 1, cell.y + 2):
+				var key := Vector2i(gx, gy)
+				if not grid.has(key):
+					continue
+				for b in grid[key]:
+					var rb: float = float(b.radius)
+					var allied_minions: bool = a.cls == "minion" and b.cls == "minion" and int(a.team) == int(b.team)
+					var min_d2: float = (ra + rb) * (1.35 if allied_minions else 0.85)
+					var dv2: Vector2 = b.pos - a.pos
+					var d2: float = dv2.length()
+					if d2 >= min_d2:
+						continue
+					var n: Vector2 = dv2 / d2 if d2 > 0.001 else Vector2(1.0, 0.0)
+					var overlap: float = min_d2 - d2
+					if allied_minions:
+						# Soft separation: light per-tick push so marching waves fan
+						# out into a loose formation instead of stacking.
+						var push_s: float = overlap * 0.22
+						var npa_s: Vector2 = a.pos - n * push_s
+						var npb_s: Vector2 = b.pos + n * push_s
+						if _is_walkable(npa_s, ra):
+							a.pos = npa_s
+						if _is_walkable(npb_s, rb):
+							b.pos = npb_s
+					else:
+						var push: Vector2 = n * overlap
+						var wa: float = 0.35 if a.cls == "hero" else 0.65
+						var wb: float = 0.35 if b.cls == "hero" else 0.65
+						var npa: Vector2 = a.pos - push * wa
+						var npb: Vector2 = b.pos + push * wb
+						if _is_walkable(npa, ra):
+							a.pos = npa
+						if _is_walkable(npb, rb):
+							b.pos = npb
+		var key2 := Vector2i(int(floor(a.pos.x / SEP_CELL)), int(floor(a.pos.y / SEP_CELL)))
+		if not grid.has(key2):
+			grid[key2] = []
+		grid[key2].append(a)
 
 
 func _cleanup() -> void:
@@ -1579,7 +1751,7 @@ func _add_damage_ftext(tgt, amount: float, color: Color) -> void:
 			ft.color = color
 			return
 	ftexts.append({
-		"pos": tgt.pos + Vector2(0.0, -30.0) + Vector2(randf_range(-4.0, 4.0), 0.0),
+		"pos": tgt.pos + Vector2(0.0, -30.0) + Vector2(sim_rng.randf_range(-4.0, 4.0), 0.0),
 		"text": "-%d" % maxi(1, int(round(amount))), "color": color, "t": 0.0, "dur": 0.65, "scale": 1,
 		"tid": int(tgt.id), "dmg": true, "dmg_sum": amount,
 	})
@@ -1601,6 +1773,9 @@ func _hero_try_attack(h) -> void:
 func _perform_basic_attack(h, tgt, reach: float) -> void:
 	h.atk_cd = float(Data.HEROES[h.kind].rate)
 	h.attack_anim_t = 0.18
+	# Track who this hero is attacking so minions can bodyguard allied heroes.
+	h.atk_target = tgt
+	h.atk_target_t = time
 	var dv: Vector2 = tgt.pos - h.pos
 	if dv.length() > 0.5:
 		h.facing = dv.normalized()
@@ -1816,6 +1991,10 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 				tgt.immune_text_t = time
 				_add_ftext(tgt.pos + Vector2(0.0, -34.0), "IMMUNE", Data.UI_DIM, 0.8, 1)
 			return
+		# Anti-backdoor shield: incoming hero damage is cut by 60% while no
+		# enemy minion is inside the structure's range.
+		if src != null and src.get("cls", "") == "hero" and not _allied_minion_in_range(tgt, int(src.team), 0.0):
+			amount *= (1.0 - Data.BACKDOOR_SHIELD)
 		tgt.hp -= amount
 		if src != null and src.get("cls", "") == "hero":
 			tgt.aggro_target = src
@@ -1908,18 +2087,36 @@ func _kill_entity(victim, killer) -> void:
 	elif victim.cls == "minion":
 		var gold: int = int(victim.gold)
 		var xp: int = int(victim.xp)
-		if killer != null and killer.get("cls", "") == "hero" and killer.team != victim.team:
-			killer.gold += gold
-			_add_xp(killer, float(xp))
-			if killer.is_player:
-				_add_ftext(victim.pos + Vector2(0.0, -20.0), "+%d" % gold, Data.GOLD, 0.7, 1)
-			for a in heroes:
-				if a != killer and a.team == killer.team and a.alive and a.pos.distance_to(victim.pos) <= 230.0:
-					_add_xp(a, float(xp) * 0.6)
-		else:
-			for a in heroes:
-				if a.team != victim.team and a.alive and a.pos.distance_to(victim.pos) <= 230.0:
-					_add_xp(a, float(xp) * 0.6)
+		var reward_team: int = 1 - int(victim.team)
+		# Enemy heroes within the reward radius share XP (and proximity gold).
+		var near: Array = []
+		for a in heroes:
+			if int(a.team) == reward_team and a.alive and a.pos.distance_to(victim.pos) <= Data.REWARD_RADIUS:
+				near.append(a)
+		var last_hit = null
+		if killer != null and killer.get("cls", "") == "hero" and int(killer.team) == reward_team:
+			last_hit = killer
+		# Gold: the hero who lands the last hit banks 100% of the bounty; when
+		# an allied minion or turret secures the kill, 80% of the bounty is
+		# split evenly between all enemy heroes within the reward radius.
+		if last_hit != null:
+			last_hit.gold += gold
+			_add_ftext(victim.pos + Vector2(0.0, -20.0), "+%d" % gold, Data.GOLD, 0.75, 1)
+		elif gold > 0 and near.size() > 0:
+			var pool_gold: int = int(round(float(gold) * Data.PROXIMITY_GOLD_SHARE))
+			var share_gold: int = maxi(1, int(round(float(pool_gold) / float(near.size()))))
+			for a in near:
+				a.gold += share_gold
+				_add_ftext(a.pos + Vector2(0.0, -34.0), "+%d" % share_gold, Data.GOLD, 0.7, 1)
+		# XP: shared evenly among all enemy heroes in the reward radius (the
+		# last-hitting hero always counts as a recipient).
+		var xp_recipients: Array = near.duplicate()
+		if last_hit != null and not xp_recipients.has(last_hit):
+			xp_recipients.append(last_hit)
+		if xp_recipients.size() > 0:
+			var share_xp: float = float(xp) / float(xp_recipients.size())
+			for a in xp_recipients:
+				_add_xp(a, share_xp)
 		_add_fx({"type": "burst", "pos": victim.pos + Vector2(0.0, -5.0), "color": Data.TEAM_COLOR[victim.team].lightened(0.3), "t": 0.0, "dur": 0.3, "n": 7, "spd": 46.0, "seed": float(victim.id), "size": 1.5})
 	elif victim.get("is_struct", false):
 		_structure_died(victim, killer)
@@ -1942,7 +2139,12 @@ func _structure_died(s, killer) -> void:
 			if a.team == killer.team and a.alive:
 				_add_xp(a, 90.0)
 	if s.cls == "tower":
-		_add_message("%s TOWER DESTROYED" % Data.TEAM_NAMES[s.team], Data.TEAM_LIGHT[1 - s.team], 2.8)
+		var lane_txt: String = ""
+		if int(s.lane) >= 0:
+			lane_txt = " " + str(Data.LANE_NAMES[clampi(int(s.lane), 0, 2)])
+		_add_message("%s%s TOWER DESTROYED" % [Data.TEAM_NAMES[s.team], lane_txt], Data.TEAM_LIGHT[1 - s.team], 2.8)
+		if int(s.tier) == 2 and int(s.lane) >= 0:
+			_add_message("SUPER MINIONS UNLOCKED - %s LANE" % str(Data.LANE_NAMES[clampi(int(s.lane), 0, 2)]), Data.GOLD, 2.6)
 	else:
 		winner = 1 - s.team
 		match_over_t = 0.0
@@ -2205,32 +2407,107 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 # ===========================================================================
 # bot AI
 # ===========================================================================
-func _own_front_structure(team: int):
-	var best = null
-	for s in structures:
-		if not s.alive or s.team != team:
+## Team lane waypoint route (blue base -> red base for either team's own route).
+func _route_for(team: int, lane: int) -> Array:
+	var ln: int = clampi(lane, 0, 2)
+	if int(team) == Data.BLUE:
+		return routes_blue[ln] if ln < routes_blue.size() else []
+	return routes_red[ln] if ln < routes_red.size() else []
+
+
+## Closest point on polyline `route` to `p`: arclength progress `s`, point,
+## unit tangent `dir` along the polyline, segment index and distance.
+func _route_info(route: Array, p: Vector2) -> Dictionary:
+	var best_d := 1e18
+	var best := {"s": 0.0, "point": p, "dir": Vector2.RIGHT, "total": 0.0, "index": 0, "dist": 1e9}
+	var acc := 0.0
+	for i in range(route.size() - 1):
+		var a: Vector2 = route[i]
+		var b: Vector2 = route[i + 1]
+		var ab: Vector2 = b - a
+		var seg_len: float = ab.length()
+		if seg_len < 0.0001:
 			continue
-		if best == null:
-			best = s
-		elif team == Data.BLUE and s.pos.x > best.pos.x:
-			best = s
-		elif team == Data.RED and s.pos.x < best.pos.x:
-			best = s
+		var t: float = clampf((p - a).dot(ab) / (seg_len * seg_len), 0.0, 1.0)
+		var q: Vector2 = a + ab * t
+		var d2: float = p.distance_squared_to(q)
+		if d2 < best_d:
+			best_d = d2
+			best = {"s": acc + seg_len * t, "point": q, "dir": ab / seg_len, "total": acc + seg_len, "index": i, "dist": sqrt(d2)}
+		acc += seg_len
+	best["total"] = acc
 	return best
 
 
-func _enemy_front_structure(team: int):
+func _route_point_at(route: Array, s: float) -> Vector2:
+	if route.is_empty():
+		return Vector2.ZERO
+	if route.size() == 1:
+		return route[0]
+	var rem: float = maxf(0.0, s)
+	for i in range(route.size() - 1):
+		var a: Vector2 = route[i]
+		var b: Vector2 = route[i + 1]
+		var seg_len: float = a.distance_to(b)
+		if rem <= seg_len or i == route.size() - 2:
+			return a.lerp(b, clampf(rem / maxf(0.0001, seg_len), 0.0, 1.0))
+		rem -= seg_len
+	return route[route.size() - 1]
+
+
+## True when a unit of radius `r` can walk the straight segment a -> b.
+func _clear_line(a: Vector2, b: Vector2, r: float, step: float = 14.0) -> bool:
+	var d: float = a.distance_to(b)
+	if d > 520.0:
+		return false
+	var n: int = maxi(1, int(ceil(d / step)))
+	for i in range(1, n + 1):
+		if not _is_walkable(a.lerp(b, float(i) / float(n)), r):
+			return false
+	return true
+
+
+## Forward-most living structure of `team` in `lane` (lowest surviving tower
+## tier). With lane < 0 scans every lane. Returns the core if only it remains.
+func _own_front_structure(team: int, lane: int = -1):
 	var best = null
 	for s in structures:
-		if not s.alive or s.team == team or not s.vulnerable:
+		if not s.alive or int(s.team) != team:
+			continue
+		if lane >= 0 and (s.cls != "tower" or int(s.lane) != lane):
 			continue
 		if best == null:
 			best = s
-		elif team == Data.BLUE and s.pos.x < best.pos.x:
+		elif s.cls == "tower" and best.cls == "tower":
+			if int(s.tier) < int(best.tier):
+				best = s
+		elif s.cls == "tower" and best.cls == "core":
 			best = s
-		elif team == Data.RED and s.pos.x > best.pos.x:
-			best = s
+		elif s.cls == "core" and best.cls == "tower" and lane < 0:
+			pass
 	return best
+
+
+## Next enemy structure to push in `lane`: the lowest surviving (and therefore
+## vulnerable) tower tier, or the core once the lane is cleared and exposed.
+func _enemy_front_structure(team: int, lane: int = -1):
+	var best = null
+	for s in structures:
+		if not s.alive or int(s.team) == team or not s.vulnerable:
+			continue
+		if s.cls != "tower":
+			continue
+		if lane >= 0 and int(s.lane) != lane:
+			continue
+		if best == null or int(s.tier) < int(best.tier):
+			best = s
+	if best != null:
+		return best
+	if lane >= 0:
+		for s in structures:
+			if s.alive and int(s.team) != team and s.vulnerable and s.cls == "core":
+				return s
+	return null
 
 
 func _tower_threat(h, at_pos = null):
@@ -2323,20 +2600,52 @@ func _bot_bypass(h, want_dir: Vector2) -> Vector2:
 	return want_dir
 
 
+## Steering direction for a bot toward `goal`: straight when the way is clear
+## (short steps or same river bank), otherwise along the team's lane route so
+## bots cross the three stone bridges instead of walking into water.
+func _bot_route_dir(h, goal: Vector2) -> Vector2:
+	var to_goal: Vector2 = goal - h.pos
+	var dist: float = to_goal.length()
+	if dist < 1.0:
+		return Vector2.ZERO
+	var direct: Vector2 = to_goal / dist
+	if dist <= 90.0 or _clear_line(h.pos, goal, float(h.radius)):
+		return direct
+	var rt: Array = _route_for(int(h.team), int(h.lane))
+	if rt.size() < 2:
+		return direct
+	var me: Dictionary = _route_info(rt, h.pos)
+	var gl: Dictionary = _route_info(rt, goal)
+	var s_me: float = float(me.s)
+	var s_gl: float = float(gl.s)
+	var want_s: float = s_gl
+	if s_gl > s_me + 4.0:
+		want_s = minf(s_gl, s_me + 60.0)
+	elif s_gl < s_me - 4.0:
+		want_s = maxf(s_gl, s_me - 60.0)
+	var wp: Vector2 = _route_point_at(rt, want_s)
+	var d2: Vector2 = wp - h.pos
+	if d2.length() < 2.0:
+		return direct
+	return d2.normalized()
+
+
 func _bot_safe_step(h, want: Vector2) -> Vector2:
 	if want.length() < 0.05:
 		return Vector2.ZERO
 	var d: Vector2 = _bot_bypass(h, want.normalized())
-	# steer back onto the lane if drifting into the grass edge (only while moving forward)
-	var forward_sign: float = 1.0 if h.team == Data.BLUE else -1.0
-	if d.x * forward_sign > -0.1 and _dist_to_lane(h.pos) > 34.0 and _dist_to_lane(h.pos + d * 12.0) > 36.0:
-		var lx: float = clampf(h.pos.x, 244.0, 1676.0)
-		var lp := Vector2(lx, _lane_y_at(lx))
-		var back: Vector2 = lp - h.pos
-		if back.length() > 1.0:
-			var blended: Vector2 = (d * 0.65 + back.normalized() * 0.6).normalized()
-			if _is_walkable(h.pos + blended * 12.0, float(h.radius)):
-				d = blended
+	# steer back onto our lane when drifting into the grass while pushing forward
+	var lane: int = clampi(int(h.lane), 0, 2)
+	var info: Dictionary = _nearest_lane_info(h.pos, lane)
+	var fwd: Vector2 = info.dir if int(h.team) == Data.BLUE else -info.dir
+	if d.dot(fwd) > -0.1 and float(info.dist) > 46.0:
+		var probe: Dictionary = _nearest_lane_info(h.pos + d * 12.0, lane)
+		if float(probe.dist) > 48.0:
+			var back: Vector2 = info.point - h.pos
+			if back.length() > 1.0:
+				var blended: Vector2 = (d * 0.65 + back.normalized() * 0.6).normalized()
+				if _is_walkable(h.pos + blended * 12.0, float(h.radius)):
+					d = blended
 	if _is_walkable(h.pos + d * 12.0, float(h.radius)):
 		return d
 	for ang in [30.0, -30.0, 60.0, -60.0, 95.0, -95.0, 140.0, -140.0]:
@@ -2377,43 +2686,66 @@ func _bot_can_siege(h, s) -> bool:
 
 
 func _bot_siege_pos(h, e) -> Vector2:
-	var dirx: float = 1.0 if e.team == Data.RED else -1.0
+	# Stand on the lane at attack reach on our own side of the structure.
+	var ln: int = int(h.lane) if e.cls == "tower" else -1
+	var ld: Vector2 = _nearest_lane_dir(e.pos, ln)
+	var toward: Vector2 = -ld if int(h.team) == Data.BLUE else ld
+	if e.cls == "core":
+		# lanes converge on the core: approach from our own base side
+		var to_own: Vector2 = h.fountain - e.pos
+		if to_own.length() > 1.0:
+			toward = to_own.normalized()
 	var reach: float = Data.hero_reach(h.kind)
-	var tx: float = e.pos.x - dirx * (reach + 15.0)
-	return Vector2(tx, _lane_y_at(tx))
+	var pos: Vector2 = e.pos + toward * (reach + 15.0)
+	if not _is_walkable(pos, float(h.radius)):
+		var alt: Vector2 = e.pos + toward * (reach + 3.0)
+		if _is_walkable(alt, float(h.radius)):
+			pos = alt
+	return pos
 
 
 func _bot_lane_target(h, can_siege_front: bool, front) -> Vector2:
 	# 1) when a siege is on and the structure is close, take position on it
 	if front != null and can_siege_front and h.pos.distance_to(front.pos) <= float(front.range) + 130.0:
 		return _bot_siege_pos(h, front)
-	# 2) farm nearby enemy minions
+	# 2) farm nearby enemy minions (same lane, or any minion close by)
 	var mn = null
 	var mn_d := 235.0
 	for m in minions:
 		if m.team == h.team or not m.alive:
 			continue
 		var d: float = m.pos.distance_to(h.pos)
+		if int(m.lane) != int(h.lane) and int(m.lane) >= 0 and d > 120.0:
+			continue
 		if d < mn_d:
 			mn = m
 			mn_d = d
 	if mn != null:
 		return mn.pos
-	# 3) advance to the next vulnerable enemy structure
+	# 3) advance to the next vulnerable enemy structure in our lane
 	var e = front
 	if e == null:
-		return Vector2(960.0, _lane_y_at(960.0))
+		# nothing left to siege in this lane (should only happen at match end)
+		var fwd: Vector2 = Vector2(1.0, -1.0) if h.team == Data.BLUE else Vector2(-1.0, 1.0)
+		return h.pos + fwd.normalized() * 80.0
 	if can_siege_front:
 		return _bot_siege_pos(h, e)
-	var dirx: float = 1.0 if e.team == Data.RED else -1.0
-	var tx: float = e.pos.x - dirx * (float(e.range) + 34.0)
-	# low hp without a wave: wait behind our own front structure
+	var ln: int = int(h.lane) if e.cls == "tower" else -1
+	var ld: Vector2 = _nearest_lane_dir(e.pos, ln)
+	var toward: Vector2 = -ld if int(h.team) == Data.BLUE else ld
+	if e.cls == "core":
+		var to_own: Vector2 = h.fountain - e.pos
+		if to_own.length() > 1.0:
+			toward = to_own.normalized()
+	var pos: Vector2 = e.pos + toward * (float(e.range) + 34.0)
+	# low hp without a wave: wait just ahead of our own front structure
 	if float(h.hp) / float(h.max_hp) < 0.55:
-		var own = _own_front_structure(h.team)
-		if own != null:
-			tx = own.pos.x + dirx * 40.0
-	tx = clampf(tx, 60.0, Data.WORLD.x - 60.0)
-	return Vector2(tx, _lane_y_at(tx))
+		var own = _own_front_structure(int(h.team), int(h.lane))
+		if own != null and own.cls == "tower":
+			pos = own.pos + toward * 40.0
+		elif own != null:
+			pos = own.pos + toward * 100.0
+	return pos
 
 
 func _bot_use_skills(h, foe) -> bool:
@@ -2495,10 +2827,19 @@ func _bot_control(h, dt: float) -> void:
 				if _cast_skill(h, 1, to_fount.normalized(), h.pos + to_fount.normalized() * 80.0):
 					h.ai_skill_wait = 0.4
 		var edir: Vector2 = _bot_escape_dir(h, threat_p)
+		# When the fountain lies across the river, retreat along our lane route
+		# (over the nearest bridge) instead of running into the water bank.
+		if not _clear_line(h.pos, h.fountain, float(h.radius)):
+			var rdir: Vector2 = _bot_route_dir(h, h.fountain)
+			if rdir != Vector2.ZERO:
+				edir = rdir
 		h.move = _bot_safe_step(h, edir)
 		return
 
-	var front = _enemy_front_structure(h.team)
+	var front = _enemy_front_structure(h.team, int(h.lane))
+	if front == null and int(h.lane) != Data.LANE_MID:
+		# Fall back to the mid lane if our lane has nothing left to push.
+		front = _enemy_front_structure(h.team, Data.LANE_MID)
 	var can_siege: bool = front != null and _bot_can_siege(h, front)
 	var reach: float = Data.hero_reach(h.kind)
 	var front_d: float = front.pos.distance_to(h.pos) - float(front.radius) if front != null else 9999.0
@@ -2517,10 +2858,17 @@ func _bot_control(h, dt: float) -> void:
 	var foe = _nearest_enemy(h.pos, h.team, 230.0, true)
 	if foe != null:
 		var d: float = foe.pos.distance_to(h.pos)
+		# do not chase enemy heroes across the river or through impassable water
+		if d > 90.0 and not _clear_line(h.pos, foe.pos, float(h.radius)):
+			foe = null
+	if foe != null:
+		var d: float = foe.pos.distance_to(h.pos)
 		var foe_frac: float = float(foe.hp) / float(foe.max_hp)
 		var foe_under_tower = false
 		for s in structures:
-			if s.alive and s.team == foe.team and s.pos.distance_to(h.pos) <= float(s.range) + 4.0 and not _bot_can_siege(h, s):
+			if not s.alive or int(s.team) != int(foe.team):
+				continue
+			if s.pos.distance_to(foe.pos) <= float(s.range) + float(foe.radius) + 4.0 and s.pos.distance_to(h.pos) <= float(s.range) + 70.0 and not _bot_can_siege(h, s):
 				foe_under_tower = true
 		var ally_near := 0
 		for a in heroes:
@@ -2558,7 +2906,7 @@ func _bot_control(h, dt: float) -> void:
 				else:
 					# drift toward lane centre for a cleaner shot
 					var side: Vector2 = Vector2(-dirf.y, dirf.x)
-					if _dist_to_lane(h.pos + side * 20.0) > _dist_to_lane(h.pos - side * 20.0):
+					if _dist_to_lane(h.pos + side * 20.0, int(h.lane)) > _dist_to_lane(h.pos - side * 20.0, int(h.lane)):
 						side = -side
 					h.move = _bot_safe_step(h, side * 0.5)
 			return
@@ -2574,7 +2922,8 @@ func _bot_control(h, dt: float) -> void:
 	var dv: Vector2 = tgt - h.pos
 	if dv.length() > 3.0:
 		var mag: float = clampf(dv.length() / 34.0, 0.4, 1.0)
-		h.move = _bot_safe_step(h, dv.normalized() * mag)
+		var nav: Vector2 = _bot_route_dir(h, tgt)
+		h.move = _bot_safe_step(h, nav * mag)
 
 
 # ===========================================================================

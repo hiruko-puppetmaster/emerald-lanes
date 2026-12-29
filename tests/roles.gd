@@ -4,7 +4,7 @@ extends SceneTree
 ## Run with:
 ##   godot --headless --path . --script res://tests/roles.gd
 
-const STAGE := Vector2(850.0, 180.0)
+const STAGE := Vector2(700.0, 1400.0)
 const DT := 1.0 / 30.0
 const RANGE_UNIT := 24.0
 const EXPECTED_BANDS := {

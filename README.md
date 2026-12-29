@@ -1,16 +1,17 @@
 # Emerald Lanes
 
-An offline, single-player **1-lane pixel-art MOBA prototype** for Android (and desktop), built with **Godot 4.8**.
-You plus two bot allies fight three bots on one lane: follow the waypoint-following minion waves, break the three
-towers leading out from the enemy base (outer, middle and inner) and finally the enemy core. 480×270 pixel art in a
-GBA-style palette, original heroes, original sprites, zero third-party assets, zero network code.
+An offline, single-player **3-lane pixel-art MOBA prototype** for Android (and desktop), built with **Godot 4.8**.
+You plus two bot allies fight three bots on a 2208×2208 square map with top, mid and bottom lanes, a diagonal river
+crossed by three stone bridges, ten jungle camps and two boss pits. Ride your waves down any lane, break that lane's
+outer, middle and inner tower and then destroy the enemy core. 480×270 pixel art in a GBA-style palette, original
+heroes, original sprites, zero third-party assets, zero network code.
 
 ![Gameplay](docs/gameplay.png)
 
 ## Highlights
 
 - **480×270 viewport with `expand` aspect** — on a 20:9 phone the logical viewport becomes 600×270 and reveals more
-  of the lane instead of letterboxing; 16:9, 20:9 and tablets all render without black bars. Nearest-neighbour
+  of the map instead of letterboxing; 16:9, 20:9 and tablets all render without black bars. Nearest-neighbour
   filtering, pixel-snapped camera and sprites.
 - **Subtle CRT look by default** — `shaders/crt.gdshader` is a single lightweight `canvas_item` pass that reads the
   screen texture once with nearest filtering and adds faint scanlines plus a gentle edge vignette. The overlay sits
@@ -19,10 +20,19 @@ GBA-style palette, original heroes, original sprites, zero third-party assets, z
   height (270 rows at 16:9/20:9, 360 on 4:3) instead of physical device pixels, fade out below 2 physical pixels per
   row to avoid aliasing in small desktop windows, and use no barrel curvature, no chromatic aberration and no
   per-frame `TIME` animation, so they never shimmer while the camera scrolls.
-- **Complete 1-lane match loop** — minion waves (melee / caster / siege) every 30 s from 0:10 with mid-lane arrival
-  in ~16 s and a late-game speed ramp that boosts at 12:00, **three towers per team** with outer → middle → inner →
-  core vulnerability, hero levels 1–15, gold bounties, KDA tracking, respawn timers, fountain healing, out-of-combat
-  regeneration, and a victory / defeat result screen with match stats.
+- **Complete 3-lane match loop on a 2208×2208 map** — top, mid and bottom lanes with a diagonal river, three stone
+  bridges, ten jungle camps and two boss pools; **9 towers + core per team** (outer → middle → inner in every lane)
+  with the core exposed as soon as any lane's inner tower falls; hero levels 1–15, gold bounties, KDA tracking,
+  respawn timers, fountain healing, out-of-combat regeneration, and a victory / defeat result screen with match stats.
+- **MLBB-style minion creeps** — every lane spawns 3 Infantry (melee) + 2 Lancers (ranged) + 1 Cannon (siege) every
+  30 s from 0:10, plus a **Super Minion** every wave in any lane whose enemy inner tower is down. Minions use a
+  strict-priority 2-state aggro FSM (bodyguard hero → closest minion → closest hero → tower/core) with a leash,
+  fan out through soft separation, and pay **last-hit gold** (100 % to the killer) or **proximity gold** (80 % split
+  among nearby heroes) when an allied minion or turret gets the kill. **Call of Charging** adds +4 px/s of minion
+  movement speed per minute (capped at +32 px/s from 8:00) and smoothly scales minion HP, damage and gold with match
+  time and wave number. Towers cut incoming hero damage by 60 % while no enemy minion is inside their range.
+- **Deterministic, data-driven simulation** — a fixed 60 Hz accumulator tick and seeded RNGs make autoplay matches
+  reproducible; minion, wave, reward, shield and scaling constants live in `scripts/data.gd`.
 - **MLBB-style skill leveling** — every hero level grants one skill point (15 at level 15). Skills 1 and 2 hold up
   to 6 ranks each and are both learnable from level 1; the ultimate holds 3 ranks, unlocked at hero levels 4, 8 and
   12, so the caps add up to exactly 15. A fresh manual player starts at level 1 with one banked point and all three
@@ -37,13 +47,13 @@ GBA-style palette, original heroes, original sprites, zero third-party assets, z
   delayed AoE blasts, self-AoE novas, heals and slows. Tapping the sword (or `Space`) flashes a translucent cyan
   **basic-attack range circle** at the hero's role-based reach (Bramble 110 px, Ember 34 px, Tide 104 px) for
   0.65 s.
-- **Bots that actually play the lane** — they farm waves, trade with heroes, retreat to the fountain at low health,
-  respect enemy tower range, siege with minion waves (or after an ace) and prioritise structures when a wave is
-  crashing. They spend skill points automatically along the priority plan and never cast a locked skill.
-- **Free lane movement and a calm camera** — the whole lane band is walkable, including the grass above and below
-  the lane strip; the winding river blocks movement except across the wooden bridge deck. During play the camera
-  follows the hero only horizontally (y is locked on the lane centre, alive or dead), so walking onto grass or across
-  the bridge never bobs or shakes the screen.
+- **Bots that actually play all three lanes** — 1-1-1 lanes (Bramble mid, Tide and Ember on the sides); bots farm
+  waves, trade with heroes, retreat to the fountain at low health, respect enemy tower range, siege with minion waves
+  (or after an ace), rotate over the stone bridges and prioritise structures when a wave is crashing. They spend
+  skill points automatically along the priority plan and never cast a locked skill.
+- **Free 2D movement around the square map** — sand lanes, base plazas, the jungle grass and the three stone bridges
+  are walkable; the diagonal river and its two boss pools block movement except on a bridge. During play the camera
+  follows the hero in both axes (clamped to the 2208×2208 world) and walking never shakes it.
 - **Reference-style battle HUD, thumb-friendly** — compact top-left minimap, hero card (portrait, name, `LV n`, HP
   bar with `HP x/y pct%`, yellow XP bar) and a `POINTS n` / `AUTO` skill strip; top-centre clock and
   `BLUE n VS n RED` scoreboard; top-right gold and `KDA` panel with the pause `II` button attached. The joystick,
@@ -91,7 +101,7 @@ editor with the `Android` preset.
 
 | Action | Touch | Keyboard / mouse |
 | --- | --- | --- |
-| Move | Hold and drag the joystick in the bottom-left (pulled 88 px in from the left and 72 px up from the bottom; a touch within 56 px of its centre grabs it). Walk on the lane, on the grass above/below it, and across the bridge deck | `WASD` / arrow keys |
+| Move | Hold and drag the joystick in the bottom-left (pulled 88 px in from the left and 72 px up from the bottom; a touch within 56 px of its centre grabs it). Walk anywhere on the map — lanes, jungle grass, base plazas — and cross the river on the three stone bridges | `WASD` / arrow keys |
 | Basic attack (manual) | Tap the big sword button in the bottom-right (pulled 88 px in from the right and 72 px up from the bottom). One tap = one swing, holding does nothing extra; a tap during the last 0.32 s of the cooldown is buffered once. Every accepted tap flashes the role-based attack range circle for 0.65 s | `Space` (also flashes the range circle) |
 | Choose next-hit target | Helmet button (bottom-left of the sword): next swing prioritises the nearest enemy hero in reach. Tower button (top-right of the sword): next swing prioritises the nearest vulnerable enemy structure in reach. Tap the active helper again to clear it | `Q` (hero), `E` (structure) |
 | Learn / rank up a skill | Tap the pulsing green `+` badge on a skill button (shown while a point is banked and the skill can be ranked). With no badge, the skill button itself denies the cast and explains why | `4` `5` `6` (or numpad `4` `5` `6`) |
@@ -140,20 +150,27 @@ in the same original pixel style as the rest of the HUD.
   Cooldowns, ranges, radii and cast times are unchanged. Bots skip rank-0 skills in every situation (trading,
   retreat panic dash/heal, out-of-combat heal) and never spend a cooldown on a locked skill.
 
-### Walking on grass, the bridge and the camera
+### Walking the 2208×2208 map, stone bridges and the camera
 
-- **Walkable ground** is the whole lane band: `WALK_X_MIN..WALK_X_MAX` = 24..1896 and `WALK_Y_MIN..WALK_Y_MAX` =
-  100..256 (inset by the unit's radius), which includes the lane strip, both base plazas and the grass above and
-  below the lane up to the forest edge. There is no lane-only movement restriction any more.
-- **River and bridge.** The winding river (`river_center(y)`, `river_half_width(y)`) blocks movement on both banks
-  wherever the wooden bridge does not cover it. The bridge deck (`Data.BRIDGE_DECK`, x 912..1004, y 167..230) is
-  always walkable, so heroes and minions can cross the lane on the bridge at any y that passes through the deck;
-  sliding along the bank works through per-axis fallback in `_move_entity`, and positions are clamped to the
-  radius-inset walk box.
-- **Steady camera.** During play the camera target is `Vector2(player.pos.x, 180.0)` whether the hero is alive or
-  dead: horizontal follow is unchanged, vertical follow is gone, so walking onto grass or across the bridge never
-  moves the screen vertically. Walking never raises the camera shake value; the existing combat shake (hero death,
-  structure destruction) and the gentle menu sway are unchanged.
+- **The map.** The world is a 2208×2208 square, 180° rotationally symmetric around (1104, 1104): blue base is the
+  bottom-left plaza (an ellipse rx 184 × ry 142 centred on (290, 1918), fountain at (190, 2000)) and red is the
+  rotated top-right plaza (centre (1918, 290), fountain (2018, 208)). Three sand lanes (118 px wide) connect them:
+  top runs up the left edge and across the top edge with a 135 px rounded corner at the top-left, bottom is its
+  180° mirror on the bottom and right edges, and mid is the diagonal `x + y = 2208`. The diagonal river
+  (`river_k(s)`, half width `62 + 3·sin(0.018·s)`) cuts across all three lanes, with wide oval boss pools
+  (157 × 124 px) around (770, 770) and (1438, 1438). Ten jungle camps and the two boss pools are scenery / callouts
+  in this prototype (no neutral monsters yet).
+- **Walkable ground.** Anywhere inside the playable square `WALK_X/Y_MIN..MAX` = 92..2116 qualifies, inset by the
+  unit's radius, except river water. Water (`Data.river_water_at`) is the diagonal river band outside a bridge or
+  the two boss-pool ovals. `_move_entity` slides along water banks with per-axis fallback, so units never get stuck.
+- **Stone bridges.** Three oriented rectangles in river coordinates (`s = (x+y)/2`, `k = (x−y)/√2`) cross the river
+  at s = 350 (top-left lane corner), 1104 (map centre, mid lane) and 1858 (bottom-right lane corner); each is
+  ±44 px along the river and ±108 px across it, is always walkable, and carries the sand lane across the water.
+- **Free 2D camera.** During play `_camera_target()` is the player's position (alive or dead), clamped to the world
+  bounds by half a viewport; the camera smoothly lerps toward it and snaps to whole pixels. In the menu the camera
+  pans slowly across the blue half of the map. Walking never raises `shake`; hero deaths, structure kills and
+  explosions still do. At 480×270 the camera shows a 480×270 window of the 2208×2208 world; the top-left minimap
+  always shows the whole map with lanes, river, bridges, structures, heroes and minions.
 
 ### Basic-attack range circle
 
@@ -203,39 +220,73 @@ readout, per-hero positions and `RANKS a/b/c POINTS n AUTO ON/OFF`, and is meant
 
 ## Game rules
 
-- **Teams**: Blue = you (Bramble by default) + Tide + Ember bots; Red = Ember + Tide + Bramble bots. All six heroes
-  spawn at their fountain; the player always controls the blue Bramble.
-- **Win condition**: destroy the enemy core. Each team has **three towers leading from its base**; they fall in
-  order outer → middle → inner, and the core only becomes vulnerable after all three are down. A tower is invulnerable
-  while any lower-tier tower on its team still stands. Attacking an invulnerable structure shows `IMMUNE`.
-- **Structures** (8 total, per team): outer tower 950 HP, middle tower 1000 HP, inner tower 1050 HP — each 64 dmg /
-  100 range / 0.85 s — and the core 1700 HP / 52 dmg / 106 range / 1.0 s. Blue anchors run from the base outward:
-  core x = 176, inner 360, middle 576, outer 792; red mirrors them at 1744 / 1560 / 1344 / 1128 (outer towers sit
-  on the sloped lane centre at y = 169.705). Adjacent towers are 216 px apart, so the 100 px attack circles leave a
-  ~16 px safe seam between inner/middle and middle/outer; the two outer towers sit 336 px apart around mid lane
-  (136 px of neutral lane outside both circles). Destroying any structure gives the killer +150 gold and every
-  living ally +90 XP. Tower shots hurt minions, heroes and the attacker who damages an enemy hero under the tower.
-- **Hero travel**: from its fountain a hero reaches its own outermost (3rd) tower in 7.2–7.7 s to attack range and
-  8.0–8.5 s body-to-body, and even the enemy innermost (3rd) tower in 15.8–16.2 s to attack range and 16.3–17.4 s
-  body-to-body (worst case Tide, 17.37 s) — so either 3rd tower is reachable within **18 s** for every hero on both
-  teams. Centre-to-centre that is 696 px fountain→outer and 1464 px fountain→enemy inner (7.91 s / 16.64 s at
-  Bramble's 88 px/s).
-- **Minion waves**: a wave spawns every **30 s**, starting at **0:10** — 0:40, 1:10, 1:40, and so on. The 30 s timer
-  stays fixed for the whole match, including after the 12:00 speed boost. A wave is 3 melee + 1 caster; every 3rd
-  wave adds a siege engine. Minions follow a 21-waypoint route along the single lane that weaves above each inner
-  tower and below each middle and outer tower, clearing every structure body by at least 10 px (melee 250 HP /
-  14 dmg, caster 160 HP / 19 dmg ranged, siege 500 HP / 30 dmg, 1.5× damage to structures). At base speeds a wave
-  reaches the mid-lane meeting point (map centre, x = 960) **15.9–16.1 s** after spawning (15.87 s blue / 16.10 s
-  red), within the 15–17 s target. This prototype has only one lane, so there are no side lanes or side-lane travel times.
-- **Late-game minion speed**: every living and future minion moves with a global multiplier that starts at `1.00×`,
-  ramps by `+1.5%` per minute (`1.09×` at 6:00, `1.18×` just before 12:00), gets an extra **`+15%` boost at 12:00**
-  (`1.33×`, announced as `MINION HASTE - LANE SPEED UP`), and keeps ramping to a `1.60×` cap at 30:00. A boosted wave
-  reaches mid lane in ~12.0–12.1 s. The 30 s spawn interval is independent of this multiplier.
-- **Wave scaling and empowerment**: wave `w` has HP × `(1 + 0.05·(w−1))` and damage × `(1 + 0.03·(w−1))`. Each dead
-  enemy tower empowers your future waves: `+20%` HP and `+10%` damage per tower, an extra siege minion at one dead
-  tower, an extra melee minion at two and a second extra siege minion at all three. This is the snowball / closing
-  tool that lets bots finish matches in roughly 8–16 minutes on the 30 s cadence (with the odd longer game up to
-  ~20 minutes).
+- **Teams**: Blue = you (Bramble, mid) + Tide (top) + Ember (bottom); Red = Bramble (mid) + Ember (top) + Tide
+  (bottom), the 180° rotation of the blue roster, so every matchup appears on both sides of the map. All six heroes
+  start at their fountains; the player always controls the blue Bramble.
+- **Win condition**: destroy the enemy core. Each team has **three towers in each of the three lanes** (tier 0
+  outer → tier 1 middle → tier 2 inner) that become vulnerable in that order inside their lane; the core is
+  invulnerable until **any** inner (tier 2) tower of its team is destroyed. Attacking an invulnerable structure shows
+  `IMMUNE`. Destroying an inner tower also unlocks **Super Minions** for the opposing team's waves in that lane.
+- **Structures** (20 total, 10 per team): outer 950 HP, middle 1000 HP, inner 1050 HP — every tower deals 64 dmg at
+  100 px range every 0.85 s — and the core 1700 HP / 52 dmg / 106 px / 1.0 s. Blue towers stand at (285, 830/1230/1590)
+  top, (899/714/534, 1309/1494/1674) mid and (1406/1006/646, 1923) bottom; every red structure is the 180° rotation
+  `(2208 − x, 2208 − y)` of a blue one. Destroying a structure gives the killer hero +150 gold and every living ally
+  +90 XP. A structure prefers the enemy hero that attacked an allied hero under it, then the closest enemy minion in
+  range, then the closest enemy hero; shots hurt minions, heroes and the attacker who damages an enemy hero under the
+  tower.
+- **Anti-backdoor shield**: when a hero damages an enemy structure and no minion of the attacker's team is within
+  that structure's range, the damage is reduced by **60 %** (×0.4). Minion / turret damage is never reduced, and the
+  shield drops to ×1.0 as soon as an allied minion stands inside the structure's range.
+- **Hero travel**: using the real movement code and lane-aware steering from its fountain, the slowest hero reaches
+  its own outer tower in **12.77 s** to attack range / 13.90 s body-to-body (limit 18 s) and the enemy inner tower
+  along the lane route in **33.48 s** (limit 42 s).
+- **Minion waves**: a wave spawns in every lane for both teams every **30 s**, starting at **0:10** (0:40, 1:10,
+  1:40, …). A standard wave is **3 Infantry (melee) + 2 Lancers (ranged `caster`) + 1 Cannon (siege)**; once the
+  enemy inner (tier 2) tower in a lane is dead, that lane's waves for the other team also include a **Super Minion**
+  every wave (announced as `SUPER MINION MARCHING TO LANE`). Minions follow waypoint routes offset 34 px from the
+  lane centre lines so every wave clears structure bodies by ≥ 10 px, and mid-lane waves reach the map centre in
+  **20.03 s** at base speed (11.83 s at 8:00) on both sides.
+- **Call of Charging (minion time scaling)**: every minion gains **+4 px/s** of movement speed per full match
+  minute, capped at **+32 px/s** from 8:00 (Infantry / Lancer 46 → 78 px/s, Cannon 40 → 72, Super 44 → 76),
+  announced once at 1:00 as `CALL OF CHARGING - MINIONS GROW STRONGER`. Spawning stats scale smoothly with match
+  time (capped at 12:00) and slightly with the wave number `w`:
+  HP × `(1 + 0.075·min(t/60, 12)) · (1 + 0.008·(w−1))` (×1.9 from time at 12:00), attack damage ×
+  `(1 + 0.045·min(t/60, 12)) · (1 + 0.005·(w−1))` (×1.54), gold bounty × `(1 + 0.025·min(t/60, 12))` (×1.3);
+  XP is flat. Helpers: `Data.minion_wave_hp_mult(wave, time)`, `minion_wave_dmg_mult(wave, time)`,
+  `minion_gold_mult(time)` and `minion_speed(kind, time)`.
+- **Minion types** (HP / damage / reach / aggro / attack interval / speed / radius / gold / XP / structure damage):
+
+  | Minion | HP | Dmg | Reach | Aggro | Rate | Speed | Radius | Gold | XP | Vs structures |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Infantry (melee) | 250 | 14 | 20 | 58 | 1.0 s | 46 | 5.5 | 20 | 26 | ×1.0 |
+  | Lancer (caster, ranged) | 170 | 21 | 66 | 78 | 1.2 s | 46 | 5.0 | 19 | 24 | ×1.0 |
+  | Cannon (siege) | 520 | 32 | 84 | 94 | 1.45 s | 40 | 8.0 | 55 | 60 | ×1.6 |
+  | Super Minion | 1100 | 55 | 30 | 70 | 1.1 s | 44 | 7.0 | 80 | 95 | ×1.8 |
+
+- **Minion aggro (MARCH ↔ COMBAT FSM)**: every minion is in `MARCH` (following its route waypoint) or `COMBAT`.
+  At each tick a marching minion scans its aggro range (radius 58 / 78 / 94 / 70 px + the target's radius) and
+  switches to `COMBAT` with the first target found in strict priority order: **(1)** an enemy hero that is currently
+  basic-attacking an allied hero (tracked for 2.5 s via `atk_target`), **(2)** the closest enemy minion, **(3)** the
+  closest enemy hero, **(4)** the closest vulnerable enemy tower or core within aggro + structure radius + 24 px.
+  Aggro is sticky with hysteresis: a target is kept while it stays within `aggro + target.radius + 30 px`
+  (+24 px for structures) and is dropped — returning the minion to `MARCH` — when it leaves that leash, dies or
+  becomes invulnerable. Ranged minions fire homing `minion_orb` / `siege_orb` projectiles; Infantry and Super
+  Minions hit directly. Minions with `aggro <= 0` never pick a target.
+- **Soft separation**: overlapping units are pushed apart each tick — allied minions aim for 1.35× the sum of
+  their body radii with a light 22 % push each (so waves fan out instead of stacking), non-allied units use 0.85×
+  with a stronger weighted push, and structures push every unit out to body radius + unit radius + 1 px. Positions
+  are only accepted when walkable.
+- **Minion rewards (last hit vs. proximity)**: when a **hero** lands the killing blow on an enemy minion, that hero
+  banks **100 %** of the minion's gold bounty and sees a floating `+N` popup at the victim. When an **allied minion,
+  turret or anything else** gets the kill, **80 %** of the bounty is split evenly (rounded per hero, minimum 1)
+  among all living enemy heroes within **140 px** of the victim, each with a `+N` popup above their head. XP is
+  shared evenly among all living enemy heroes within 140 px, plus the last-hitting hero if they were outside; with
+  nobody in range, no gold or XP is paid.
+- **Economy & progression**: last-hit minion bounties are 20 / 19 / 55 / 80 gold (Infantry / Lancer / Cannon /
+  Super) before time scaling and 26 / 24 / 60 / 95 XP. Hero kills grant `110 + 25 × victim level` gold and
+  `70 + 32 × victim level` XP; nearby allies get assists and `35 + 16 × victim level` XP. Level cap is **15** with
+  the linear curve `xp_needed(level) = 80 + 30·(level−1)` (80 XP for level 2 up to 310 XP for level 15; 3850 XP in
+  total). Gold is a score / bragging-rights currency in this prototype.
 - **Heroes**: Bramble (Leaf Archer, Marksman, 550 HP), Ember (Flame Brawler, Fighter, 680 HP), Tide (Tide Mage,
   Mage, 590 HP). Max HP and basic attack damage grow linearly per hero level up to level 15; cooldowns are 4.5–14 s
   and start ready.
@@ -299,10 +350,10 @@ Hero basic attacks use the reach of their role. Ranges are stored as inclusive b
 
 - **Survivability**: fountain radius 72 heals 14 % max HP per second; out of combat for 4 s regenerates 1.2 % max HP
   per second. Respawn time is `5 + 1.9 × level` seconds (6.9 s at level 1, 22.1 s at level 9, 33.5 s at level 15).
-- **Walking**: heroes and minions may walk on the lane strip, both base plazas and the grass above/below it
-  (`WALK_X` 24..1896, `WALK_Y` 100..256, inset by unit radius); the river blocks movement except on the bridge deck.
-  During play the camera target is `(player.x, 180)` alive or dead, so walking never moves the screen vertically or
-  shakes it.
+- **Walking**: heroes and minions may walk on any walkable ground — sand lanes, jungle grass, both base plazas — and
+  cross the diagonal river only on the three stone bridges (`WALK_X/Y` 92..2116, inset by unit radius); river water
+  and the two boss pools block movement. During play the camera follows the player in 2D around the 2208×2208 world
+  (alive or dead) and walking never shakes it.
 - **Player attacks**: manual only — nothing swings without a sword tap or `Space`. The default priority is enemy
   minion → enemy hero → vulnerable structure; the helmet and tower helpers override that for one successful swing.
   Every accepted sword tap (hit, whiff or buffered) shows the basic-attack range circle for 0.65 s.
@@ -312,16 +363,18 @@ Hero basic attacks use the reach of their role. Ranges are stored as inclusive b
 
 ### Tuning note
 
-Bots and pacing were tuned with repeated 8-seed autoplay runs (fixed 30 Hz simulation, all six heroes bot-controlled).
-With the 30 s wave cadence (first wave at 0:10), the tightened 3-tower layout (100 px tower radius, 216 px tier
-gaps), the 12:00 speed boost and the level-15 / rank-based skill system (`xp_needed(level) = 80 + 30·(level−1)`,
-3850 XP in total), the 8-seed run finishes in **8.00–19.71 minutes (average ≈ 11.59 min, median ≈ 10.5 min)**,
-with a 2–6 blue/red split. An extended 16-seed run on the same curve lands on the same average (**11.29 min**,
-median 10.86 min, range 6.51–19.71 min, 5–11 blue/red), matching the level-9 baseline (7.92–15.18 min, average
-≈ 11.1 min, median 10.2 min, 4–4). The spread is wide because kill bounties and XP snowball, so expect the odd
-~20-minute game and the occasional ~6-minute stomp. The deterministic smoke seed is currently a short outlier at
-**5.53 min** (blue wins, `winner=0`). If you change structure HP, tower radius, respawn timers, wave cadence, wave
-scaling or the XP curve, re-run `tests/smoke.gd` and `tests/leveling.gd` and expect match length to move.
+Bots and pacing were tuned with a 24-seed autoplay run on the v2 3-lane map (fixed 60 Hz simulation stepped at 30 Hz,
+all six heroes bot-controlled, 1-1-1 lanes, blue roster Bramble mid / Tide top / Ember bot and red
+roster Bramble mid / Ember top / Tide bot so the assignment is a 180° rotation of the map). With the 30 s wave
+cadence from 0:10, 3 Infantry + 2 Lancers + 1 Cannon waves (plus Super Minions after an inner tower falls), Call of
+Charging scaling, the anti-backdoor shield and the level-15 / rank-based skill system (`xp_needed(level) =
+80 + 30·(level−1)`, 3850 XP total), the 24-seed run finishes in **6.16–13.57 minutes (average ≈ 9.40 min, median
+≈ 8.86 min)**, with a dead-even **12–12 blue/red split**, 20 of 24 games between 7 and 13 minutes, zero invariant
+failures and a peak of 66–70 live minions. Before the red roster was rotated, the old mirrored roster (red Ember mid
+vs blue Bramble mid) gave red the strongest laner in mid and finished 6–16 blue/red over 22 seeds (avg 11.04 min).
+The deterministic smoke seed ends at **9.05 min (543.0 s)** with a blue win (`winner=0`, `state=3`). If you change
+structure HP, tower radius, respawn timers, wave cadence, wave scaling, creep rewards or the XP curve, re-run
+`tests/smoke.gd`, `tests/waves.gd`, `tests/creeps.gd` and `tests/leveling.gd` and expect match length to move.
 
 ## Project layout
 
@@ -331,15 +384,18 @@ main.tscn                Root scene: a Node2D running scripts/game.gd
 export_presets.cfg       "Android" preset (arm64-v8a, debug keystore, launcher icons, no INTERNET permission)
 scripts/
   data.gd                Gameplay tables (heroes, roles + range bands, skills with per-rank tables, minions,
-                         structures, walk box + river/bridge geometry, skill caps/order), tuning constants,
-                         hud_layout(vp)
+                         structures on the 2208x2208 3-lane map, wave / Call of Charging / creep-reward /
+                         anti-backdoor constants, lanes + river + bridge geometry, skill caps/order), tuning
+                         constants, hud_layout(vp)
   game.gd                Simulation: input, manual attack + range circle, assisted aim/cancel, skill leveling and
-                         auto-level, match state, waves, combat, projectiles, zones, bot AI, camera
-  render.gd              World renderer: parallax background, lane, structures, sprites, FX, attack range circle,
-                         aim previews, reticle
-  hud.gd                 CanvasLayer HUD: reference-style in-match HUD (minimap, hero card + POINTS/AUTO strip,
-                         scoreboard, gold/KDA, inward joystick, sword + helper buttons, skill arc with rank pips /
-                         padlocks / "+" badges, cancel), menu, pause, results, debug
+                         auto-level, match state, 60 Hz fixed tick, lane waves, minion aggro FSM + soft separation,
+                         creep last-hit / proximity rewards, anti-backdoor shield, combat, projectiles, zones,
+                         lane-aware bot AI, 2D follow camera, seeded RNGs
+  render.gd              World renderer: 2208x2208 background, lanes, river/bridges, structures, sprites, FX,
+                         attack range circle, aim previews, reticle
+  hud.gd                 CanvasLayer HUD: reference-style in-match HUD (whole-map minimap, hero card + POINTS/AUTO
+                         strip, scoreboard, gold/KDA, inward joystick, sword + helper buttons, skill arc with rank
+                         pips / padlocks / "+" badges, cancel), menu, pause, results, debug
   art.gd                 5x7 bitmap pixel font, panels, bars, texture cache (textures cached at runtime)
   art_data.gd            Generated base64 PNG atlas (do not edit by hand; rebuilt by tools/build_assets.py)
 icon*.png                Launcher icons (192x192 legacy, 432x432 adaptive foreground/background)
@@ -350,18 +406,24 @@ tests/
   controls.gd            Headless test: human controls, inward HUD layout, manual attack, assisted aim, cancel paths
   leveling.gd            Headless test: MLBB-style skill leveling (rank tables, auto plan, + badges / 4-5-6 / AUTO,
                          ult gates, denials, rank-scaled values, bot skipping of locked skills)
-  world.gd               Headless test: grass/bridge walkability, walk-locked camera (no walk shake), attack range
-                         circle timer and guards
+  creeps.gd              Headless test: MLBB-style creeps (aggro priority FSM + leash, last-hit vs proximity
+                         rewards + popups, super-minion waves, anti-backdoor shield, soft separation, Call of
+                         Charging movement, fixed 60 Hz tick, seeded-RNG determinism)
+  world.gd               Headless test: 2208x2208 walkability (grass/lanes/plazas, river, boss pools, 3 bridges),
+                         2D follow camera (no walk shake), attack range circle timer and guards
   crt.gd                 Headless test: CRT layer order, input-transparent overlay, shader wiring, virtual-height lock
-  waves.gd               Headless test: 30 s wave cadence from 0:10, mid arrival, late-game speed and 12:00 boost
-  towers.gd              Headless test: 3-tower layout/symmetry, vulnerability chain, minion route clearance, 18 s travel
+  waves.gd               Headless test: 30 s wave cadence from 0:10, wave composition, mid arrival, Call of Charging
+                         speed/stat scaling and super-minion unlocks
+  towers.gd              Headless test: 20-structure 3-lane layout + 180-degree symmetry, per-lane tier chain,
+                         minion route clearance, hero travel times
   roles.gd               Headless test: six-role range table, hero role mapping, basic reach enforcement, enhanced anchors
   shot.gd, shot.tscn     Deterministic screenshot harness (menu, play, aim, range, leveling, pause, ended, debug,
                          respawn, lowhp, victory)
 tools/                   Pure-Python (stdlib only) asset generators; ignored by Godot via .gdignore
   build_assets.py        Entry point: rebuilds icon*.png, scripts/art_data.gd and tools/preview/*.png
-  gen_bg.py              Background (1920x360), lane, plaza, river/bridge, trees, clouds
-  sprites.py             Hero, minion, siege, structure and FX sprite sheets
+  gen_bg.py              Background (2208x2208): grass + jungle props, 3 lanes, base plazas, diagonal river +
+                         boss pools, 3 stone bridges, camp pads, decor, forest belt, stone frame
+  sprites.py             Hero, minion (32x64), siege, super minion (48x48), structure and FX sprite sheets
   heroes_draft.py        Hero portrait poses used on the menu cards
   ui_icons.py            Original HUD icons: 3x3 skill sheet (32 px cells), sword, helmet/tower/cancel/coin/pause
   pixlib.py              Tiny RGBA pixel canvas + PNG writer
@@ -402,15 +464,13 @@ godot --headless --path . --script res://tests/smoke.gd
 
 Lets bots play one full autoplay match with manual 30 Hz stepping (deterministic seed), checking every half second
 that hero positions are finite and walkable, HP/level/cooldown bounds hold, minion HP and waypoint indices are valid,
-structure HP stays within `[0, max_hp]` and the minion count stays bounded. It also checks menu/restart/pause/debug
-keys, that the match reaches `ENDED` with a winner, and that the loser core is destroyed. At the start it verifies
-MLBB-style leveling basics (the autoplay player auto-learns skill 1 at level 1, locked skill 2 is denied, reaching
-level 2 auto-learns it and it casts), and the half-second invariant sweep checks every hero's ranks against the
-6 / 6 / 3 caps, the ultimate level gates, and that spent ranks + banked points always equals hero level. Prints
-`SMOKE RESULT: PASS` and exits 0 on success. Expected runtime is ~11 s (one match of up to 25 simulated minutes);
-with the 30 s wave cadence, the tightened 3-tower layout, role-based reaches, rank-based skills and the 80 + 30·(level−1)
-XP curve, the deterministic baseline match ends at 331.6 s (5.53 min) with the red core destroyed (blue wins,
-`winner=0`).
+structure HP stays within `[0, max_hp]` and the minion count stays bounded (≤ 120). It also checks menu/restart/pause/
+debug keys, that the match reaches `ENDED` with a winner, and that the loser core is destroyed. At the start it
+verifies MLBB-style leveling basics (the autoplay player auto-learns skill 1 at level 1, locked skill 2 is denied,
+reaching level 2 auto-learns it and it casts), and the half-second invariant sweep checks every hero's ranks against
+the 6 / 6 / 3 caps, the ultimate level gates, and that spent ranks + banked points always equals hero level. Prints
+`SMOKE RESULT: PASS` and exits 0 on success. The deterministic baseline match ends at **9.05 min (543.0 s, blue wins, `winner=0`)**; expected
+runtime is 1–2 minutes of wall time (one match of up to 25 simulated minutes).
 
 ### Headless wave tests
 
@@ -418,12 +478,16 @@ XP curve, the deterministic baseline match ends at 331.6 s (5.53 min) with the r
 godot --headless --path . --script res://tests/waves.gd
 ```
 
-Checks the 30 s wave interval and 0:10 first-wave start, that no wave spawns early and that subsequent waves land at
-0:40, 1:10 and 1:40; measures a lone blue and red wave's time to the mid-lane centre (15.87 s blue / 16.10 s red at
-base speed, 11.93 s / 12.10 s at 12:00, within the 15–17 s and ~12 s targets); verifies the speed curve (1.0× start, +1.5%/min ramp, +15% step at 12:00, 1.6× cap, never decreasing) and
-that actual minion movement and `_entity_velocity` use it while slows still stack; and checks that the spawn cadence
-stays 30 s across 12:00 with `MINION HASTE` announced exactly once. Prints `WAVES RESULT: PASS (0 failures)` and
-exits 0 on success (~3–4 s).
+Checks the 30 s wave interval and 0:10 first-wave start (no wave spawns before 0:10, and subsequent waves land at
+0:40, 1:10 and 1:40), that the standard wave is 3 Infantry + 2 Lancers + 1 Cannon with distinct HP / damage / reach /
+gold / XP per type, and that a lone mid wave reaches the map centre in **20.03 s** for both teams at base speed and
+**11.83 s** at 8:00. Verifies the Call of Charging speed curve (+4 px/s per minute, +32 px/s cap reached at 8:00,
+never decreasing, applied to actual minion movement and `_entity_velocity` while slows still stack), smooth
+spawn-time stat scaling (HP +7.5 %/min, damage +4.5 %/min, gold +2.5 %/min, all capped at 12:00, multiplied by the
+small per-wave factors; wave 11 at 5:00 has 1.485× HP, 1.28625× damage and 23 gold), that the 30 s cadence stays
+fixed across 1:00 with `CALL OF CHARGING - MINIONS GROW STRONGER` announced once at ~60 s, and that killing an enemy
+inner (tier 2) tower unlocks super minions only for the opposing team in that lane. Prints
+`WAVES RESULT: PASS (0 failures)` and exits 0 on success (~3–4 s).
 
 ### Headless tower tests
 
@@ -431,15 +495,39 @@ exits 0 on success (~3–4 s).
 godot --headless --path . --script res://tests/towers.gd
 ```
 
-Checks the 8-structure layout (3 towers + core per team, anchors 176/360/576/792 and 1744/1560/1344/1128, blue/red
-mirror symmetry, tower HP tiers, 100 px tower / 106 px core attack radius, ~16 px safe seams between adjacent tower
-circles and 336 px between the outer towers, cores on their base plaza centres), that only the outer towers start
-vulnerable, and that damage is refused until the previous tier falls (outer → middle → inner → core on both teams,
-including that a skipped middle tower never exposes the inner tower or core). Walks the 21-waypoint blue and red
-minion route at siege-unit radius to confirm every waypoint is walkable and the route clears every structure body by
-≥ 10 px, and drives each hero from its fountain (using the real movement/collision code) to prove the hero's own
-outermost tower is reached in ≤ 10 s (8.0–8.5 s measured) and even the enemy innermost tower in ≤ 18 s (worst Tide
-17.37 s). Prints `TOWERS RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
+Checks the v2 20-structure layout (3 lanes × 3 towers + core per team, 180° rotational symmetry around the map
+centre, 950 / 1000 / 1050 HP tower tiers, 100 px tower / 106 px core radius, towers on their lane centre lines and
+cores on the plaza centres), that only the tier 0 outer tower of each lane starts vulnerable, and that damage is
+refused until the previous tier in the same lane falls (outer → middle → inner per lane; skipping a tier never
+exposes the next tower; the core unlocks as soon as any lane's inner tower falls). Walks the generated blue and red
+waypoint routes at siege-unit radius to confirm every waypoint is walkable and every structure body is cleared by
+≥ 10 px, and drives each hero from its fountain (with the real movement code and lane-aware steering) to show the
+worst-case own outer tower is reached in **12.77 s** to attack range / **13.90 s** body-to-body (limit 18 s) and the
+enemy inner tower via the lane route in **33.48 s** (limit 42 s). Prints `TOWERS RESULT: PASS (0 failures)` and exits
+0 on success (~1 s).
+
+### Headless creep tests
+
+```bash
+godot --headless --path . --script res://tests/creeps.gd
+```
+
+Covers the MLBB-style minion rules end to end: strict aggro priority 1–4 (enemy hero basic-attacking an allied hero
+via `atk_target` within 2.5 s → closest enemy minion → closest enemy hero → vulnerable tower/core), stale / dead /
+misdirected attack tracking, protected structures never targeted, and `aggro <= 0` inert minions; the `MARCH` ↔
+`COMBAT` FSM, chase to reach, Infantry direct hits / Lancer orb projectiles, leash hysteresis (`aggro + radius +
+30 px`), dropping aggro on death or when the target leaves the leash and resuming route marching; hero last-hit
+rewards (100 % gold, `+N` popup at the victim, XP split among heroes within 140 px plus a distant last hitter) and
+minion / turret proximity rewards (80 % gold pool split evenly with per-hero popups, shared XP, exact 140 px
+boundary, no rewards without a nearby hero); the 60 % turret anti-backdoor shield on towers and the exposed core
+(hero damage ×0.4 with no enemy minion in range, full damage once one is inside, minions never shielded); soft
+separation (light allied 1.35× spacing, enemy 0.85× spacing, marching stacks fanning out, walkable results);
+super-minion wave injection (7 vs 6 minions in the unlocked lane only, stats × multipliers, spawn slot behind the
+Cannon, single announcement per wave index); Call of Charging movement at 0:00 vs 8:00 (46 → 78 px/s) and slows;
+the fixed 60 Hz accumulator (2 ticks per 1/30 s frame, 0.05 s delta cap → 3 ticks, leftover time carried, 30 fps and
+60 fps both produce 60 ticks per simulated second); and seeded determinism (two instances, repeat run and a
+different seed; `_add_damage_ftext` uses the seeded `sim_rng` and accumulating popups consume no extra RNG). Prints
+`CREEPS RESULT: PASS (0 failures)` and exits 0 on success (~25 s).
 
 ### Headless role tests
 
@@ -469,7 +557,7 @@ thumb margins from the screen edges, the `POINTS` / `AUTO` strip and `+` badges 
 `bottom_cx` centred in the free gap between the joystick and skill arc); `hud_layout(vp)` keys and hitboxes stay
 coherent with the drawn controls. Manual basic attack (idle = no attacks, one tap = one shot, hold never repeats,
 one-tap buffer, miss flash/message/throttle); helmet and tower preferences (arming, toggling, hit-testing overlaps,
-priority, consumption, whiff behaviour, three-tower vulnerability order and structure targeting); assisted aim lock,
+priority, consumption, whiff behaviour, per-lane tower tier order, core unlocked after any lane's inner tower, and structure targeting); assisted aim lock,
 stickiness, target tracking, line/AoE lead caps, acquisition/keep windows and ignore-structures rule; untargeted
 self-cast/heal skills still entering the aim state; free-aim override; every cancel path (cancel control
 hover/release, second finger, second finger on sword/helpers, pause while aiming, `Esc`, right-click, `Space`, key
@@ -501,13 +589,16 @@ out-of-combat heal. Prints `LEVELING RESULT: PASS (0 failures)` and exits 0 on s
 godot --headless --path . --script res://tests/world.gd
 ```
 
-Checks the world/feel changes: grass above and below the lane strip is walkable, the river blocks movement on both
-banks except across the bridge deck, `_move_entity` clamps to the radius-inset walk box and slides along the banks,
-the camera target stays `(player.x, 180)` whether the hero is alive or dead and walking never raises the camera
-shake value (menu sway and combat shake still work), joystick walking onto grass and over the bridge does not shake
-the camera, and the basic-attack range circle timer / radius (`Data.hero_reach`) / guards (sword tap, second-finger
-sword, `Space`, helpers and skills excluded, cleared on pause / end / death / restart / autoplay). Prints
-`WORLD RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
+Checks the v2 square world: the 2208×2208 walkable square 92..2116 clamped by unit radius; sand lanes (top x=285,
+bottom x=1923, mid diagonal x+y=2208), base plazas and jungle grass walkable; the diagonal river band and the two
+oval boss pools blocking water on both banks; the three stone bridges (s = 350 / 1104 / 1858, ±44 × ±108 px) fully
+walkable at their crossings and ending in water just past their short ends; `_move_entity` clamping to the walk
+bounds and stopping / sliding along river banks without stalling when crossing bridges; the free 2D follow camera
+(centred on the player inside the map, clamped to half a viewport at the world edges, menu pan staying inside the
+blue-half showcase band, staying on the dead player, joystick walking in both axes without raising `shake`, while
+menu sway and combat shake still work); and the basic-attack range circle timer / radius (`Data.hero_reach`) /
+guards (sword tap, second-finger sword, `Space`, helpers and skills excluded, cleared on pause / end / death /
+restart / autoplay). Prints `WORLD RESULT: PASS (0 failures)` and exits 0 on success (~1 s).
 
 ### Headless CRT tests
 
@@ -574,8 +665,9 @@ Keep the keystore and passwords out of the repository (e.g. GitHub encrypted sec
 
 ## Design notes and known limits
 
-- This is a **prototype**: one lane, one map, three heroes, 3v3 only, no items/shop (gold is score only), no
-  ranked/meta progression, no audio, no settings screen, no save data.
+- This is a **prototype**: three lanes on one 2208×2208 map, three heroes, 3v3 only, no items/shop (gold is score
+  only), no neutral monsters in the ten jungle camps or two boss pools (they are scenery / callouts), no ranked/meta
+  progression, no audio, no settings screen, no save data.
 - There is no hero-select screen yet: the menu shows the three heroes with their role and range readout and Bramble
   marked `YOU`; the other two are played by bots on both teams. Hero data is table-driven in `scripts/data.gd`, so
   swapping the player's hero or adding a selection screen is straightforward.
@@ -584,9 +676,11 @@ Keep the keystore and passwords out of the repository (e.g. GitHub encrypted sec
   validated in data and surfaced in the menu/debug UI as the reach budget for enhanced/ranged forms, passives and
   skills, not as separate transformation mechanics.
 - Line skillshots and AoE zones damage heroes and minions, not structures; structures are destroyed by basic attacks
-  (heroes, minions, siege engines).
+  (heroes, Infantry, Lancers, Cannons and Super Minions).
 - Sprites are drawn with y-sorting; a hero standing at the same y as a structure's base can be partially hidden behind
   it.
-- The game targets 60 FPS on phones; the simulation is frame-rate independent and was tuned at 30 Hz steps.
+- The game targets 60 FPS on phones; gameplay runs on a fixed 60 Hz accumulator tick (`SIM_DT = 1/60 s`, at most 6
+  steps per frame, delta capped at 0.05 s) with seeded RNGs, so simulation is frame-rate independent and reproducible,
+  and was tuned with 30 Hz autoplay steps.
 - Everything here is original work: names, heroes, sprites, background, UI and font. No Pokémon, Mobile Legends or
   other third-party assets, names or trademarks are used. Godot Engine is MIT licensed.

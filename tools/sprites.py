@@ -100,6 +100,39 @@ SIEGE_B_BOTTOM = [
     "........................",
 ]
 
+# 24x24 super minion: horned, caped heavy infantry with a big blade
+SUPER = [
+    "........................",
+    "..o..................o..",
+    "..oUo....oooooo....oUo..",
+    "..oUUo..oUUUUUUo..oUUo..",
+    "...oUUooUcCCCCcUooUUo...",
+    "....oUoUcUssssUcUoUo....",
+    "....oUUUsssossssUUUo....",
+    ".....oUssssssssssUo.....",
+    ".....oUUssssssssUUo.....",
+    "......oUUUUUUUUUUo......",
+    "....ooUUUUUccUUUUUoo....",
+    "...oUUUUUUcCCcUUUUUUo...",
+    "..oUUcUUUUccccUUUUcUUo..",
+    "..oUUcUUUUUUUUUUUUcUUo..",
+    "..oUucUUUcCCCCcUUUcUuo..",
+    "..oUUcUUUcCCCCcUUUcUUo..",
+    "...oUUuUUUUUUUUUUuUUo...",
+    "....oUUuuUUUUUUuuUUo....",
+    "....oUUUoUUUUUUoUUUo.M..",
+    "....oUUo.oUUUUo.oUUo.MM.",
+    "....oUo..oUUUUo..oUo.MM.",
+    "....oMo..oMMMMo..oMo..M.",
+    ".....o...oMMMMo...o...M.",
+    ".........oo..oo.........",
+]
+SUPER_B_BOTTOM = [
+    "....oMo..oMMMMo..oMo.MM.",
+    ".....o...oMMMMo...o..M..",
+    ".........oo..oo.........",
+]
+
 # ----------------------------------------------------------------------------
 # STRUCTURES 48x48 cells. Rows: blue tower, blue core, red tower, red core.
 # ----------------------------------------------------------------------------
@@ -454,6 +487,15 @@ def build_minion_sheets():
         a, b = _two_frame(SIEGE, SIEGE_B_BOTTOM, pal, 24, 24)
         siege.blit(a, 0, i * 24); siege.blit(b, 24, i * 24)
     return small, siege
+
+
+def build_super_sheet():
+    sheet = Img(48, 48)    # rows: blue super, red super
+    for i, team in enumerate(("blue", "red")):
+        pal = _team_minion_pal(team)
+        a, b = _two_frame(SUPER, SUPER_B_BOTTOM, pal, 24, 24)
+        sheet.blit(a, 0, i * 24); sheet.blit(b, 24, i * 24)
+    return sheet
 
 
 if __name__ == "__main__":

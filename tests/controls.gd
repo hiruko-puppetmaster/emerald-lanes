@@ -6,7 +6,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/controls.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(900.0, 180.0)
+const STAGE := Vector2(1300.0, 1800.0)
 
 var _fail := 0
 var g
@@ -545,8 +545,10 @@ func _test_structure_preference() -> void:
 	_check(outer != null and mid != null and inner != null and core != null, "red has outer, middle, inner towers and a core")
 	_check(bool(outer.vulnerable), "red outer tower starts vulnerable")
 	_check(not bool(mid.vulnerable) and not bool(inner.vulnerable) and not bool(core.vulnerable), "middle/inner towers and core start protected")
-	g.player.pos = Vector2(1016.0, 180.0)
-	_check(g._is_walkable(g.player.pos, 7.0), "staging point near red outer tower is walkable")
+	# red top outer sits at (802, 285); stage 117 px west on the lane: outside its
+	# 100 px attack range (plus hero radius) but inside Bramble's 110 px reach.
+	g.player.pos = outer.pos + Vector2(-117.0, 0.0)
+	_check(g._is_walkable(g.player.pos, 7.0), "staging point near red top outer tower is walkable")
 	_check(g.player.pos.distance_to(outer.pos) > float(outer.range) + float(g.player.radius), "staging point is outside red outer tower range")
 	var thp: float = outer.hp
 	_tap(tower_btn)
@@ -558,14 +560,25 @@ func _test_structure_preference() -> void:
 	_check(shot.target == outer, "structure preference targets the enemy outer tower")
 	_check(int(g.player.attack_pref) == 0 and float(g.pref_flash) > 0.0, "structure preference consumed on attack")
 	_step(0.45)
-	_check(_near(outer.hp, thp - 27.0, 0.05), "outer tower took the arrow (hp %.1f)" % float(outer.hp))
+	# anti-backdoor shield: 27 * (1 - 0.6) = 10.8 while no blue minion is in tower range
+	_check(_near(outer.hp, thp - 10.8, 0.05), "outer tower took the shielded arrow (hp %.1f)" % float(outer.hp))
 	# default priority falls through to a vulnerable structure when no unit is in reach
 	g.player.atk_cd = 0.0
 	g.projectiles.clear()
 	_tap(atk)
 	_check(_player_shots() == 1 and g.projectiles[g.projectiles.size() - 1].target == outer, "default attack falls through to a vulnerable structure")
 	_step(0.45)
-	_check(_near(outer.hp, thp - 54.0, 0.05), "outer tower took the second arrow (hp %.1f)" % float(outer.hp))
+	_check(_near(outer.hp, thp - 21.6, 0.05), "outer tower took the second shielded arrow (hp %.1f)" % float(outer.hp))
+	# with an allied minion in tower range the anti-backdoor shield is off
+	g._spawn_minion(0, "melee", outer.pos + Vector2(-60.0, 0.0), 1.0, 1.0, [])
+	var creeps = g.minions[g.minions.size() - 1]
+	creeps.aggro = 0.0
+	creeps.atk_cd = 1e9
+	g.player.atk_cd = 0.0
+	g.projectiles.clear()
+	_tap(atk)
+	_step(0.45)
+	_check(_near(outer.hp, thp - 48.6, 0.05), "outer tower takes full arrow damage with an allied minion in range (hp %.1f)" % float(outer.hp))
 	# structure preference whiffs with nothing in reach
 	_scenario()
 	tower_btn = l.tower
@@ -575,17 +588,16 @@ func _test_structure_preference() -> void:
 	_tap(atk)
 	_check(_player_shots() == 0 and _ftext_count("NO TOWER IN RANGE") == 1 and int(g.player.attack_pref) == 2, "structure preference whiffs and stays armed out of range")
 	_check(_near(float(g.player.atk_cd), 0.0), "preference whiff keeps cooldown at 0")
-	# equidistant from the red outer and middle towers: the protected middle one is ignored
+	# standing in reach of the protected middle tower: it is ignored as a target
 	outer = _struct(1, "tower", 0)
 	mid = _struct(1, "tower", 1)
 	inner = _struct(1, "tower", 2)
 	core = _struct(1, "core")
-	g.player.pos = (outer.pos + mid.pos) * 0.5
-	_check(g._is_walkable(g.player.pos, 7.0), "equidistant staging point is walkable")
-	_check(_near(g.player.pos.distance_to(outer.pos), g.player.pos.distance_to(mid.pos), 0.01), "staging equidistant from red outer and middle towers")
+	g.player.pos = mid.pos + Vector2(-117.0, 0.0)
+	_check(g._is_walkable(g.player.pos, 7.0), "staging point at the red middle tower is walkable")
 	_check(bool(outer.vulnerable) and not bool(mid.vulnerable) and not bool(inner.vulnerable), "outer vulnerable, middle and inner protected")
 	var pick = g._pick_player_attack_target(g.player, 110.0, 2)
-	_check(pick == outer, "structure preference ignores the invulnerable middle tower")
+	_check(pick == null, "structure preference ignores the invulnerable middle tower")
 	outer.alive = false
 	outer.hp = 0.0
 	g._update_vulnerability()
@@ -598,18 +610,18 @@ func _test_structure_preference() -> void:
 	mid.hp = 0.0
 	g._update_vulnerability()
 	_check(bool(inner.vulnerable) and not bool(core.vulnerable), "inner tower unlocks after the middle tower falls, core stays protected")
-	g.player.pos = Vector2(1452.0, 180.0)
-	_check(g._is_walkable(g.player.pos, 7.0), "staging point between the red middle and inner towers is walkable")
+	g.player.pos = inner.pos + Vector2(-117.0, 0.0)
+	_check(g._is_walkable(g.player.pos, 7.0), "staging point at the red inner tower is walkable")
 	pick = g._pick_player_attack_target(g.player, 110.0, 2)
 	_check(pick == inner, "structure preference now picks the exposed inner tower")
 	inner.alive = false
 	inner.hp = 0.0
 	g._update_vulnerability()
-	_check(bool(core.vulnerable), "core unlocks once all three towers are dead")
-	g.player.pos = Vector2(1630.0, 180.0)
+	_check(bool(core.vulnerable), "core unlocks once a lane's inner tower is dead")
+	g.player.pos = g.Data.PLAZA_CENTERS[1] + Vector2(-117.0, 0.0)
 	_check(g._is_walkable(g.player.pos, 7.0), "staging point in front of the red core is walkable")
 	pick = g._pick_player_attack_target(g.player, 110.0, 2)
-	_check(pick == core, "structure preference picks the core after all three towers are down")
+	_check(pick == core, "structure preference picks the core once it is exposed")
 
 
 # ===========================================================================
@@ -618,8 +630,10 @@ func _test_structure_preference() -> void:
 func _test_assisted_aim() -> void:
 	_scenario()
 	var skills: Array = l.skills
-	var foe = g.heroes[3]
-	_place_red(0, STAGE + Vector2(80.0, 0.0))
+	# red roster is Bramble / Ember / Tide, so heroes[4] is Ember, the fastest
+	# hero (92 px/s): the lead checks below use its speed
+	var foe = g.heroes[4]
+	_place_red(1, STAGE + Vector2(80.0, 0.0))
 	var m = _dummy_minion(1, STAGE + Vector2(60.0, 15.0))
 	# press skill 1: lock the enemy hero (hero bias 26 beats the nearer minion's score)
 	g._touch_down(1, skills[0])
@@ -670,7 +684,7 @@ func _test_assisted_aim() -> void:
 	_check(_near(float(g.player.cd[0]), 0.0), "releasing after Esc cancel does not cast")
 	# AoE assisted aim + lead, capped at 34px
 	g.minions.clear()
-	_place_red(0, STAGE + Vector2(60.0, 0.0))
+	_place_red(1, STAGE + Vector2(60.0, 0.0))
 	g._touch_down(1, skills[2])
 	_check(g.aim_skill == 2 and g.assist_target == foe, "AoE skill locks the enemy hero")
 	foe.moving = true
@@ -696,7 +710,7 @@ func _test_assisted_aim() -> void:
 	_key(KEY_ESCAPE, false)
 	g._touch_up(1, skills[2])
 	# extended acquisition window 160..244 for Thorn Shot
-	_place_red(0, STAGE + Vector2(200.0, 0.0))
+	_place_red(1, STAGE + Vector2(200.0, 0.0))
 	g._touch_down(1, skills[0])
 	_check(g.aim_skill == 0 and g.assist_target == foe, "extended acquisition locks a hero at 200px (inside 160 + 84)")
 	_check(g.aim_vec.x > 199.0 and _near(g.aim_vec.y, 0.0, 0.01), "extended lock aims at the distant hero")
@@ -729,10 +743,10 @@ func _test_assisted_aim() -> void:
 func _test_assist_ignores_structures() -> void:
 	_scenario()
 	var skills: Array = l.skills
-	g.player.pos = Vector2(1414.0, 180.0)
+	g.player.pos = Vector2(1002.0, 285.0)
 	g.player.facing = Vector2(1.0, 0.0)
 	g.player.face_sign = 1
-	_check(g._is_walkable(g.player.pos, 7.0), "staging point between the red middle and inner towers is walkable")
+	_check(g._is_walkable(g.player.pos, 7.0), "staging point between the red outer and middle towers is walkable")
 	g._touch_down(1, skills[0])
 	_check(g.aim_skill == 0, "skill aim starts even with no enemy unit around")
 	_check(g.assist_target == null, "assisted aim ignores enemy structures")

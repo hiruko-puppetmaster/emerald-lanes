@@ -6,7 +6,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/leveling.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(900.0, 180.0)
+const STAGE := Vector2(1300.0, 1800.0)
 
 var _fail := 0
 var g
@@ -843,11 +843,11 @@ func _test_bot_skips_locked() -> void:
 	# --- Tide bot out-of-combat heal respects rank 0 ---
 	_scenario()
 	p = g.player
-	p.pos = Vector2(300.0, 180.0)
+	p.pos = Vector2(700.0, 1400.0)
 	td_bot = g.heroes[4]
 	td_bot.alive = true
 	td_bot.kind = "tide"
-	td_bot.pos = Vector2(1200.0, 180.0)
+	td_bot.pos = Vector2(1500.0, 1500.0)
 	td_bot.level = 4
 	td_bot.hp = float(td_bot.max_hp) * 0.5
 	td_bot.max_hp = float(td_bot.max_hp)
@@ -861,7 +861,7 @@ func _test_bot_skips_locked() -> void:
 	g._bot_control(td_bot, DT)
 	_check(_near(float(td_bot.cd[2]), 0.0) and _near(float(td_bot.hp), mid_hp), "out-of-combat tide bot with locked ult skips the heal")
 	td_bot.alive = true
-	td_bot.pos = Vector2(1200.0, 180.0)
+	td_bot.pos = Vector2(1500.0, 1500.0)
 	td_bot.hp = mid_hp
 	td_bot.ranks = [1, 0, 1]
 	td_bot.cd = [0.0, 0.0, 0.0]

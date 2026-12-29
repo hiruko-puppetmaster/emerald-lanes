@@ -1,12 +1,13 @@
 extends SceneTree
-## Headless tests for world movement and feel: grass walking, river/bridge
-## walkability, the walk-locked camera (no vertical bob / screen shake while
-## walking) and the basic-attack range circle shown after sword taps.
+## Headless tests for the v2 square world: 2D follow camera, 2208x2208
+## walkability (grass, river band, boss pools, three stone bridges), movement,
+## joystick bridge crossing and the basic-attack range circle.
 ## Run with:
 ##   godot --headless --path . --script res://tests/world.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(900.0, 180.0)
+const STAGE := Vector2(700.0, 1400.0)
+const SQ2 := 0.7071067811865476
 
 var _fail := 0
 var g
@@ -76,7 +77,7 @@ func _step(seconds: float) -> void:
 
 
 ## Fresh manual match: no waves, bots parked in their fountains and frozen,
-## player staged on the lane with all skills learned (for aim paths).
+## player staged on open grass with all skills learned (for aim paths).
 func _scenario() -> void:
 	g.start_match()
 	g.set_process(false)
@@ -134,79 +135,89 @@ func _scenario() -> void:
 
 
 # ===========================================================================
-# camera: menu sway vs. walk-locked play camera
+# camera: menu showcase pan vs. free 2D follow camera
 # ===========================================================================
 func _test_menu_camera() -> void:
 	_check(g.state == g.State.MENU, "fresh instance starts in MENU")
+	var vp: Vector2 = g._vp()
+	_check(_near(vp.x, 480.0) and _near(vp.y, 270.0), "logical viewport is 480x270")
 	g.menu_t = 0.0
 	var t0: Vector2 = g._camera_target()
 	g.menu_t = 2.5
 	var t1: Vector2 = g._camera_target()
 	_check(not t0.is_equal_approx(t1), "menu camera still sways horizontally and vertically")
-	_check(absf(t0.y - 176.0) <= 5.01 and absf(t1.y - 176.0) <= 5.01, "menu sway stays in its gentle band")
+	# menu pan showcases the blue half of the square map around (560, 1620)
+	var xs := {}
+	var ys := {}
+	var in_band: bool = true
+	for i in range(80):
+		g.menu_t = float(i) * 1.37
+		var mt: Vector2 = g._camera_target()
+		xs[int(round(mt.x * 10.0))] = true
+		ys[int(round(mt.y * 10.0))] = true
+		if absf(mt.x - 560.0) > 161.0 or absf(mt.y - 1620.0) > 131.0:
+			in_band = false
+		if mt.x < vp.x * 0.5 or mt.x > g.Data.WORLD.x - vp.x * 0.5 or mt.y < vp.y * 0.5 or mt.y > g.Data.WORLD.y - vp.y * 0.5:
+			in_band = false
+	_check(in_band, "menu pan stays inside the blue-half showcase band and world clamp")
+	_check(xs.size() > 1 and ys.size() > 1, "menu pan varies in both axes over time")
 	g.menu_t = 1.0
 	g._update_camera(0.1)
 	_check(_near(float(g.shake), 0.0), "menu keeps camera shake at zero")
 	_check(g.cam.position == g.cam_pos.round(), "menu camera sits on its rounded target")
-	# tilt the sway angle until vertical movement is unambiguous
-	var ys := {}
-	for i in range(40):
-		g.menu_t = float(i) * 0.4
-		ys[int(round(g._camera_target().y * 10.0))] = true
-	_check(ys.size() > 1, "menu sway varies vertically over time")
 
 
 func _test_play_camera() -> void:
 	_scenario()
+	var D = g.Data
 	var p = g.player
-	for y in [110.0, 180.0, 250.0]:
-		p.pos = Vector2(450.0, y)
+	var vp: Vector2 = g._vp()
+	# inside the interior the 2D camera centres on the player
+	for pt in [STAGE, Vector2(300.0, 300.0), Vector2(1900.0, 1800.0)]:
+		p.pos = pt
 		var tgt: Vector2 = g._camera_target()
-		_check(_near(tgt.y, 180.0), "camera target y is locked at 180 with player at y=%.0f (got %.1f)" % [y, tgt.y])
-		_check(_near(tgt.x, p.pos.x), "camera target x follows the player at y=%.0f" % y)
-	# walking up from the lane onto the grass: camera y never moves, no shake
-	p.pos = Vector2(450.0, 180.0)
+		_check(tgt.distance_to(pt) <= 0.01, "camera target follows the player at %s (got %s)" % [str(pt), str(tgt)])
+	# clamped to the world bounds by half a viewport
+	p.pos = Vector2(100.0, 100.0)
+	var tgt: Vector2 = g._camera_target()
+	_check(_near(tgt.x, vp.x * 0.5) and _near(tgt.y, vp.y * 0.5), "camera clamps to the top-left half-viewport (got %s)" % str(tgt))
+	p.pos = Vector2(2150.0, 2150.0)
+	tgt = g._camera_target()
+	_check(_near(tgt.x, D.WORLD.x - vp.x * 0.5) and _near(tgt.y, D.WORLD.y - vp.y * 0.5), "camera clamps to the bottom-right world edge (got %s)" % str(tgt))
+	# walking with the joystick: free 2D follow, no shake
+	p.pos = STAGE
 	g.cam_pos = g._camera_target()
 	g._update_camera(0.0)
 	var joy_c: Vector2 = l.joy
 	g.joy_active = true
 	g.joy_touch = 0
 	g._touch_move(0, joy_c + Vector2(10.0, -23.0))
-	var cam_y_min: float = 999.0
-	var cam_y_bad: bool = false
+	var cam_x0: float = float(g.cam.position.x)
+	var cam_y0: float = float(g.cam.position.y)
 	var shake_bad: bool = false
-	var cam_x_moved: bool = false
-	var x0: float = float(g.cam.position.x)
 	for i in range(45):
 		g._process(DT)
-		cam_y_min = minf(cam_y_min, float(g.cam.position.y))
-		if not _near(float(g.cam.position.y), 180.0):
-			cam_y_bad = true
 		if not _near(float(g.shake), 0.0):
 			shake_bad = true
-		if absf(float(g.cam.position.x) - x0) > 2.0:
-			cam_x_moved = true
-	_check(p.pos.y < 120.0, "joystick walks the hero up onto the grass (y=%.1f)" % float(p.pos.y))
-	_check(g._dist_to_lane(p.pos) > g.Data.WALK_LANE_HALF, "hero ends off the lane strip on grass (dist %.1f)" % g._dist_to_lane(p.pos))
-	_check(g._is_walkable(p.pos, float(p.radius)), "hero on grass stands on walkable ground")
-	_check(not cam_y_bad, "camera y stays locked at 180 while walking (min %.2f)" % cam_y_min)
+	_check(p.pos.x > STAGE.x + 40.0 and p.pos.y < STAGE.y - 40.0, "joystick walks the hero up-right on the 2D map (pos %s)" % str(p.pos))
+	_check(g._is_walkable(p.pos, float(p.radius)), "hero on open grass stands on walkable ground")
+	_check(float(g.cam.position.x) > cam_x0 + 10.0 and float(g.cam.position.y) < cam_y0 - 10.0, "camera follows the hero in both axes (dx=%.1f dy=%.1f)" % [float(g.cam.position.x) - cam_x0, float(g.cam.position.y) - cam_y0])
+	_check(g.cam_pos.distance_to(g._camera_target()) < 24.0, "smoothed camera settles toward the player (dist %.1f)" % g.cam_pos.distance_to(g._camera_target()))
 	_check(not shake_bad, "walking never raises camera shake (shake %.3f)" % float(g.shake))
-	_check(_near(float(g.cam_pos.y), 180.0), "smoothed camera y stays 180")
-	_check(cam_x_moved, "camera still follows horizontally while walking")
 	g._touch_up(0, joy_c)
 	_check(not g.joy_active, "releasing the joystick ends the drag")
-	# dead player: camera target stays on the lane centre line too
+	# dead player: camera target stays where the player fell
 	_scenario()
 	p = g.player
-	p.pos = Vector2(450.0, 250.0)
+	p.pos = Vector2(700.0, 1300.0)
 	g._kill_entity(p, g.heroes[3])
 	_check(not p.alive, "player died for the camera check")
-	_check(_near(float(g._camera_target().y), 180.0), "camera target y stays 180 while dead")
-	_check(_near(float(g._camera_target().x), p.pos.x), "camera target x follows the dead player")
+	tgt = g._camera_target()
+	_check(_near(tgt.x, 700.0) and _near(tgt.y, 1300.0), "camera target stays on the fallen player (got %s)" % str(tgt))
 	# combat shake still offsets the camera and then settles
 	_scenario()
 	p = g.player
-	p.pos = Vector2(450.0, 180.0)
+	p.pos = STAGE
 	g.cam_pos = g._camera_target()
 	g._update_camera(0.0)
 	g.shake = 3.0
@@ -219,127 +230,180 @@ func _test_play_camera() -> void:
 
 
 # ===========================================================================
-# walkability: grass, bounds, river banks and the bridge deck
+# walkability: open grass, border clamp, river band, boss pools, 3 bridges
 # ===========================================================================
 func _test_walkability() -> void:
 	var D = g.Data
+	_check(_near(D.WALK_X_MIN, 92.0) and _near(D.WALK_X_MAX, 2116.0) and _near(D.WALK_Y_MIN, 92.0) and _near(D.WALK_Y_MAX, 2116.0), "walkable square is 92..2116 on both axes")
 	# world bounds inset by the unit radius
 	for r in [7.0, 8.0]:
-		_check(g._is_walkable(Vector2(D.WALK_X_MIN + r + 1.0, 180.0), r), "inside left bound walkable r=%.0f" % r)
-		_check(not g._is_walkable(Vector2(D.WALK_X_MIN + r - 0.5, 180.0), r), "outside left bound blocked r=%.0f" % r)
-		_check(g._is_walkable(Vector2(D.WALK_X_MAX - r - 1.0, 180.0), r), "inside right bound walkable r=%.0f" % r)
-		_check(not g._is_walkable(Vector2(D.WALK_X_MAX - r + 0.5, 180.0), r), "outside right bound blocked r=%.0f" % r)
-		_check(g._is_walkable(Vector2(450.0, D.WALK_Y_MIN + r + 1.0), r), "inside top bound walkable r=%.0f" % r)
-		_check(not g._is_walkable(Vector2(450.0, D.WALK_Y_MIN + r - 0.5), r), "outside top bound blocked r=%.0f" % r)
-		_check(g._is_walkable(Vector2(450.0, D.WALK_Y_MAX - r - 1.0), r), "inside bottom bound walkable r=%.0f" % r)
-		_check(not g._is_walkable(Vector2(450.0, D.WALK_Y_MAX - r + 0.5), r), "outside bottom bound blocked r=%.0f" % r)
-	# grass above and below the lane strip is open ground
-	for p in [Vector2(450.0, 120.0), Vector2(450.0, 235.0), Vector2(620.0, 235.0), Vector2(1300.0, 120.0), Vector2(1500.0, 240.0)]:
-		_check(g._dist_to_lane(p) > D.WALK_LANE_HALF, "grass point %s is off the lane strip (dist %.1f)" % [str(p), g._dist_to_lane(p)])
+		_check(g._is_walkable(Vector2(D.WALK_X_MIN + r + 1.0, 1500.0), r), "inside left bound walkable r=%.0f" % r)
+		_check(not g._is_walkable(Vector2(D.WALK_X_MIN + r - 0.5, 1500.0), r), "outside left bound blocked r=%.0f" % r)
+		_check(g._is_walkable(Vector2(D.WALK_X_MAX - r - 1.0, 1500.0), r), "inside right bound walkable r=%.0f" % r)
+		_check(not g._is_walkable(Vector2(D.WALK_X_MAX - r + 0.5, 1500.0), r), "outside right bound blocked r=%.0f" % r)
+		_check(g._is_walkable(Vector2(1500.0, D.WALK_Y_MIN + r + 1.0), r), "inside top bound walkable r=%.0f" % r)
+		_check(not g._is_walkable(Vector2(1500.0, D.WALK_Y_MIN + r - 0.5), r), "outside top bound blocked r=%.0f" % r)
+		_check(g._is_walkable(Vector2(1500.0, D.WALK_Y_MAX - r - 1.0), r), "inside bottom bound walkable r=%.0f" % r)
+		_check(not g._is_walkable(Vector2(1500.0, D.WALK_Y_MAX - r + 0.5), r), "outside bottom bound blocked r=%.0f" % r)
+	# open grass away from lanes, river and plazas is walkable
+	for p in [Vector2(1500.0, 1700.0), Vector2(1750.0, 1500.0), Vector2(500.0, 900.0), Vector2(900.0, 1750.0), Vector2(1500.0, 600.0), STAGE]:
+		_check(g._dist_to_lane(p) > D.WALK_LANE_HALF, "grass point %s is off every lane strip (dist %.1f)" % [str(p), g._dist_to_lane(p)])
 		_check(g._is_walkable(p, 7.0), "grass point %s is walkable" % str(p))
 		_check(g._is_walkable(p, 8.0), "grass point %s is walkable for r=8" % str(p))
-	# river and banks block movement wherever the bridge does not cover them
-	for y in [115.0, 140.0, 160.0, 232.0, 246.0]:
-		var cx: float = D.river_center(y)
-		var hw: float = D.river_half_width(y)
+	# the 118 px sand lanes are represented by the lane centre geometry
+	for lane in range(3):
+		var pts: Array = g.lane_centers[lane]
+		_check(pts.size() >= 4, "lane %d centreline sampled" % lane)
+		for k in range(0, pts.size(), 3):
+			var lp: Vector2 = pts[k]
+			_check(_near(g._dist_to_lane(lp, lane), 0.0, 0.05), "lane %d sample %s lies on its own centreline (dist %.3f)" % [lane, str(lp), g._dist_to_lane(lp, lane)])
+	_check(g._dist_to_lane(Vector2(285.0, 1000.0), D.LANE_TOP) <= 0.05, "top lane centreline runs along x=285")
+	_check(g._dist_to_lane(Vector2(1923.0, 1000.0), D.LANE_BOT) <= 0.05, "bottom lane centreline runs along x=1923")
+	_check(g._dist_to_lane(Vector2(1200.0, 1008.0), D.LANE_MID) <= 0.05, "mid lane centreline is the diagonal x+y=2208")
+	# lanes, plazas and the corner arcs are walkable
+	for p in [Vector2(285.0, 1000.0), Vector2(1000.0, 285.0), Vector2(900.0, 1308.0), Vector2(1600.0, 1923.0), Vector2(290.0, 1918.0), Vector2(1918.0, 290.0), Vector2(385.0, 385.0), Vector2(1823.0, 1823.0)]:
+		_check(g._is_walkable(p, 8.0), "lane / plaza / corner point %s is walkable" % str(p))
+	# river band blocks movement wherever a bridge does not cover it
+	for s in [480.0, 580.0, 960.0, 1230.0, 1650.0, 1750.0]:
+		var kc: float = D.river_k(s)
+		var hw: float = D.river_half_width(s)
+		_check(absf(hw - D.RIVER_HALF) <= 3.05, "river base half width around s=%.0f is ~62" % s)
 		for r in [7.0, 8.0]:
-			var block_r: float = hw + 7.0 + r * 0.5
-			_check(not g._is_walkable(Vector2(cx, y), r), "river center blocked at y=%.0f r=%.0f" % [y, r])
-			_check(not g._is_walkable(Vector2(cx - block_r + 0.3, y), r), "left bank blocked at y=%.0f r=%.0f" % [y, r])
-			_check(not g._is_walkable(Vector2(cx + block_r - 0.3, y), r), "right bank blocked at y=%.0f r=%.0f" % [y, r])
-			_check(g._is_walkable(Vector2(cx - block_r - 0.5, y), r), "just left of the bank walkable at y=%.0f r=%.0f" % [y, r])
-			_check(g._is_walkable(Vector2(cx + block_r + 0.5, y), r), "just right of the bank walkable at y=%.0f r=%.0f" % [y, r])
-	# bridge deck is continuous across the river for hero radii 7 and 8
-	for y in [180.0, 198.0]:
-		var bx_center: float = D.river_center(y)
+			var block_r: float = hw + 5.0 + r * 0.5
+			_check(not g._is_walkable(D.river_point(s, kc), r), "river centre blocked at s=%.0f r=%.0f" % [s, r])
+			for side in [-1.0, 1.0]:
+				_check(not g._is_walkable(D.river_point(s, kc + side * (block_r - 0.3)), r), "river bank blocked at s=%.0f side=%+.0f r=%.0f" % [s, side, r])
+				_check(g._is_walkable(D.river_point(s, kc + side * (block_r + 0.6)), r), "just past the river bank walkable at s=%.0f side=%+.0f r=%.0f" % [s, side, r])
+	# boss pools are water: both (770,770) and (1438,1438) are blocked, with the
+	# pack's oval extent rx 157 / ry 124
+	for pit in D.RIVER_POOLS:
 		for r in [7.0, 8.0]:
-			_check(D.BRIDGE_DECK.grow(-r).has_point(Vector2(bx_center, y)), "bridge deck covers the river center at y=%.0f r=%.0f" % [y, r])
+			_check(not g._is_walkable(pit, r), "boss pool centre %s is blocked" % str(pit))
+			_check(not g._is_walkable(pit + Vector2(110.0, 0.0), r), "boss pool interior east of %s is blocked" % str(pit))
+			_check(not g._is_walkable(pit + Vector2(0.0, -90.0), r), "boss pool interior north of %s is blocked" % str(pit))
+			var out_x: float = 157.0 + 5.0 + r * 0.5 + 2.0
+			_check(g._is_walkable(pit + Vector2(out_x, 0.0), r), "just east of boss pool %s is walkable (r=%.0f)" % [str(pit), r])
+			_check(g._is_walkable(pit + Vector2(-out_x, 0.0), r), "just west of boss pool %s is walkable (r=%.0f)" % [str(pit), r])
+	# three stone bridges at s = 350 (top-left corner), 1104 (mid), 1858 (bottom-right corner)
+	_check(D.BRIDGES.size() == 3, "three stone bridges defined")
+	var want_s := [350.0, 1104.0, 1858.0]
+	for i in range(D.BRIDGES.size()):
+		var b: Dictionary = D.BRIDGES[i]
+		var bs: float = float(b.s)
+		var kc: float = D.river_k(bs)
+		_check(_near(bs, float(want_s[i]), 0.01), "bridge %d sits at s=%.0f" % [i, bs])
+		_check(_near(float(b.half_s), 44.0) and _near(float(b.half_k), 108.0), "bridge %d is 88 x 216 px in river space" % i)
+		_check(_near(kc, 0.0, 6.0), "bridge %d sits on the straightened river centreline (k=%.2f)" % [i, kc])
+		for r in [7.0, 8.0]:
+			_check(g._is_walkable(D.river_point(bs, kc), r), "bridge %d deck covers the river centre r=%.0f" % [i, r])
+			# the deck is continuous across the whole river width plus ramps
 			var all_ok := true
-			var x: float = 880.0
-			while x <= 1040.0:
-				if not g._is_walkable(Vector2(x, y), r):
+			var bad_k: float = 0.0
+			var kk: float = kc - 120.0
+			while kk <= kc + 120.0:
+				if not g._is_walkable(D.river_point(bs, kk), r):
 					all_ok = false
+					bad_k = kk - kc
 					break
-				x += 0.5
-			_check(all_ok, "bridge crossing continuous at y=%.0f r=%.0f (blocked at x=%.1f)" % [y, r, x])
-	var cxb: float = D.river_center(180.0)
-	_check(g._is_walkable(Vector2(cxb, 175.0), 8.0), "bridge deck interior near its top edge is walkable for r=8")
-	_check(not g._is_walkable(Vector2(cxb, 174.0), 8.0), "just above the bridge deck is river-blocked for r=8")
-	_check(g._is_walkable(Vector2(cxb, 221.5), 8.0), "bridge deck interior near its bottom edge is walkable for r=8")
-	_check(not g._is_walkable(Vector2(cxb, 223.0), 8.0), "just below the bridge deck is river-blocked for r=8")
+				kk += 0.5
+			_check(all_ok, "bridge %d crossing continuous along k for r=%.0f (blocked at dk=%.1f)" % [i, r, bad_k])
+			# beyond the short ends of the bridge the river blocks again
+			_check(D.on_bridge(D.river_point(bs + 30.0, kc), r), "bridge %d is still on the deck at s+30 r=%.0f" % [i, r])
+			_check(not D.on_bridge(D.river_point(bs + 40.0, kc), r), "bridge %d ends past s+36/37 for r=%.0f" % [i, r])
+			_check(not g._is_walkable(D.river_point(bs + 46.0, kc), r), "just beyond bridge %d's short end is river-blocked r=%.0f" % [i, r])
+	# the bridge ends are dry land at the map's corner arcs for both teams
+	_check(g._is_walkable(D.river_point(350.0, 0.0), 8.0), "top-left corner bridge spans the arc crossing")
+	_check(g._is_walkable(D.river_point(1858.0, 0.0), 8.0), "bottom-right corner bridge spans the arc crossing")
 
 
 func _test_move_entity() -> void:
 	var D = g.Data
 	_scenario()
-	# small steps toward the river off the bridge stop on the bank
-	var e := {"cls": "hero", "team": 0, "pos": Vector2(D.river_center(130.0) - 80.0, 130.0), "radius": 7.0}
+	# small steps toward the river off the bridge stop at the bank
+	var s: float = 960.0
+	var kc: float = D.river_k(s)
+	var hw: float = D.river_half_width(s)
+	var bank_k: float = kc + hw + 5.0 + 3.5
+	var e := {"cls": "hero", "team": 0, "pos": D.river_point(s, bank_k + 12.0), "radius": 7.0}
+	var toward := Vector2(-SQ2, SQ2)   # decreasing river k
 	for i in range(80):
-		g._move_entity(e, Vector2(2.0, 0.0))
-	var limit_x: float = D.river_center(130.0) - (D.river_half_width(130.0) + 7.0 + 3.5)
-	_check(e.pos.x <= limit_x + 0.01 and e.pos.x >= limit_x - 2.2, "small steps stop at the river bank (x=%.2f, bank edge %.2f)" % [float(e.pos.x), limit_x])
+		g._move_entity(e, toward * 2.0)
+	var k_end: float = D.river_coords(e.pos).y
+	_check(k_end <= bank_k + 2.0 + 0.01 and k_end >= bank_k - 0.6, "small steps stop at the river bank (k=%.2f, bank edge %.2f)" % [k_end, bank_k])
 	_check(g._is_walkable(e.pos, 7.0), "entity blocked by the river rests on walkable ground")
-	_check(_near(float(e.pos.y), 130.0), "river block keeps the entity's y")
 	# bounds are clamped to the radius-inset walk box
-	e = {"cls": "hero", "team": 0, "pos": Vector2(60.0, 180.0), "radius": 7.0}
+	e = {"cls": "hero", "team": 0, "pos": Vector2(100.0, 1500.0), "radius": 7.0}
 	g._move_entity(e, Vector2(-500.0, 0.0))
-	_check(_near(float(e.pos.x), 31.0), "move clamps to WALK_X_MIN + r (x=%.2f)" % float(e.pos.x))
-	e = {"cls": "hero", "team": 0, "pos": Vector2(450.0, 230.0), "radius": 7.0}
-	g._move_entity(e, Vector2(0.0, 500.0))
-	_check(_near(float(e.pos.y), 249.0), "move clamps to WALK_Y_MAX - r (y=%.2f)" % float(e.pos.y))
-	e = {"cls": "hero", "team": 0, "pos": Vector2(450.0, 130.0), "radius": 7.0}
+	_check(_near(float(e.pos.x), 99.0), "move clamps to WALK_X_MIN + r (x=%.2f)" % float(e.pos.x))
+	e = {"cls": "hero", "team": 0, "pos": Vector2(2108.0, 1500.0), "radius": 7.0}
+	g._move_entity(e, Vector2(500.0, 0.0))
+	_check(_near(float(e.pos.x), 2109.0), "move clamps to WALK_X_MAX - r (x=%.2f)" % float(e.pos.x))
+	e = {"cls": "hero", "team": 0, "pos": Vector2(1500.0, 100.0), "radius": 7.0}
 	g._move_entity(e, Vector2(0.0, -500.0))
-	_check(_near(float(e.pos.y), 107.0), "move clamps to WALK_Y_MIN + r (y=%.2f)" % float(e.pos.y))
-	# small steps walk up onto the grass and clamp at the top edge
-	e = {"cls": "hero", "team": 0, "pos": Vector2(450.0, 180.0), "radius": 7.0}
+	_check(_near(float(e.pos.y), 99.0), "move clamps to WALK_Y_MIN + r (y=%.2f)" % float(e.pos.y))
+	e = {"cls": "hero", "team": 0, "pos": Vector2(1500.0, 2108.0), "radius": 7.0}
+	g._move_entity(e, Vector2(0.0, 500.0))
+	_check(_near(float(e.pos.y), 2109.0), "move clamps to WALK_Y_MAX - r (y=%.2f)" % float(e.pos.y))
+	# small steps walk freely across open grass
+	e = {"cls": "hero", "team": 0, "pos": STAGE, "radius": 7.0}
 	for i in range(50):
 		g._move_entity(e, Vector2(0.0, -2.0))
-	_check(_near(float(e.pos.y), 107.0) and g._dist_to_lane(e.pos) > D.WALK_LANE_HALF, "walking up onto the grass works and clamps at the top edge (y=%.1f, lane dist %.1f)" % [float(e.pos.y), g._dist_to_lane(e.pos)])
-	# small steps cross the bridge without stalling for r=7 and r=8
-	for y in [180.0, 198.0]:
+	_check(_near(float(e.pos.y), STAGE.y - 100.0) and g._dist_to_lane(e.pos) > D.WALK_LANE_HALF, "small steps cross open grass cleanly (pos %s, lane dist %.1f)" % [str(e.pos), g._dist_to_lane(e.pos)])
+	# small steps cross all three bridges without stalling for r=7 and r=8
+	var along := Vector2(SQ2, -SQ2)   # increasing river k
+	for b in D.BRIDGES:
+		var bs: float = float(b.s)
+		var bkc: float = D.river_k(bs)
 		for r in [7.0, 8.0]:
-			e = {"cls": "hero", "team": 0, "pos": Vector2(890.0, y), "radius": r}
+			var start: Vector2 = D.river_point(bs, bkc - 130.0)
+			e = {"cls": "hero", "team": 0, "pos": start, "radius": r}
+			_check(g._is_walkable(start, r), "bridge s=%.0f start %s is walkable r=%.0f" % [bs, str(start), r])
 			var stuck := false
-			for i in range(80):
-				var bx: float = float(e.pos.x)
-				g._move_entity(e, Vector2(2.0, 0.0))
-				if float(e.pos.x) <= bx:
+			for i in range(130):
+				var prev: Vector2 = e.pos
+				g._move_entity(e, along * 2.0)
+				if float(D.river_coords(e.pos).y) <= float(D.river_coords(prev).y) + 0.01:
 					stuck = true
 					break
-			_check(not stuck and _near(float(e.pos.x), 1050.0), "small steps cross the bridge at y=%.0f r=%.0f (x=%.1f)" % [y, r, float(e.pos.x)])
+			_check(not stuck, "small steps cross the s=%.0f bridge for r=%.0f without stalling" % [bs, r])
+			_check(_near(float(D.river_coords(e.pos).y), bkc + 130.0, 0.6), "crossing the s=%.0f bridge lands at k=+130 (got %.2f)" % [bs, float(D.river_coords(e.pos).y)])
 
 
 # ===========================================================================
-# joystick walking: onto grass and across the bridge
+# joystick walking across the centre bridge
 # ===========================================================================
 func _test_joystick_walk() -> void:
+	var D = g.Data
 	_scenario()
 	var p = g.player
-	p.pos = Vector2(900.0, 198.0)
+	var start: Vector2 = D.river_point(1104.0, -130.0)
+	p.pos = start
 	g.cam_pos = g._camera_target()
 	g._update_camera(0.0)
 	var joy_c: Vector2 = l.joy
-	var drag_to: Vector2 = joy_c + Vector2(float(l.joy_travel), 0.0)
+	var drag_to: Vector2 = joy_c + Vector2(SQ2, -SQ2) * float(l.joy_travel)
 	g._touch_down(0, joy_c)
 	g._touch_move(0, drag_to)
-	_check(g.joy_active and float(g.joy_vec.x) > 0.9, "joystick engaged to the right")
-	var prev_x: float = float(p.pos.x)
+	_check(g.joy_active and float(g.joy_vec.x) > 0.6 and float(g.joy_vec.y) < -0.6, "joystick engaged up-right across the centre bridge")
+	var prev_k: float = float(D.river_coords(p.pos).y)
 	var stuck: bool = false
-	var cam_y_bad: bool = false
+	var cam_bad: bool = false
 	var shake_bad: bool = false
-	for i in range(40):
+	for i in range(60):
 		g._process(DT)
-		if float(p.pos.x) <= prev_x + 0.5:
+		var cur_k: float = float(D.river_coords(p.pos).y)
+		if cur_k <= prev_k + 0.2:
 			stuck = true
-		prev_x = float(p.pos.x)
-		if not _near(float(g.cam.position.y), 180.0):
-			cam_y_bad = true
+		prev_k = cur_k
+		if g.cam_pos.distance_to(g._camera_target()) > 40.0:
+			cam_bad = true
 		if not _near(float(g.shake), 0.0):
 			shake_bad = true
-	_check(not stuck, "joystick walk never stalls crossing the bridge (x=%.1f)" % float(p.pos.x))
-	_check(p.pos.x > 1005.0, "joystick walk crosses the river on the bridge deck (x=%.1f)" % float(p.pos.x))
+	_check(not stuck, "joystick walk never stalls crossing the centre bridge (k=%.1f)" % float(D.river_coords(p.pos).y))
+	_check(float(D.river_coords(p.pos).y) > 0.0, "joystick walk crosses the river over the centre bridge deck (k=%.1f)" % float(D.river_coords(p.pos).y))
+	_check(p.pos.x > start.x + 80.0 and p.pos.y < start.y - 80.0, "hero moved along the diagonal bridge axis (pos %s)" % str(p.pos))
 	_check(g._is_walkable(p.pos, float(p.radius)), "hero across the bridge stands on walkable ground")
-	_check(not cam_y_bad, "bridge crossing keeps camera y at 180")
+	_check(not cam_bad, "camera follows the hero across the bridge")
 	_check(not shake_bad, "bridge crossing never shakes the camera")
 	g._touch_up(0, drag_to)
 	_check(not g.joy_active and g.joy_vec == Vector2.ZERO, "joystick releases cleanly")

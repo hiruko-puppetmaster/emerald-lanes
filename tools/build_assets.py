@@ -54,6 +54,7 @@ def main():
     small, siege = sprites.build_minion_sheets()
     art["minions"] = (small, False)
     art["siege"] = (siege, False)
+    art["super"] = (sprites.build_super_sheet(), False)
     art["structures"] = (sprites.build_structures_sheet(), False)
     art["clouds"] = (sprites.build_clouds(), False)
     art["bg"] = (gen_bg.build_bg(), True)
@@ -85,7 +86,7 @@ def main():
         f.write("# Original pixel art for Emerald Lanes, embedded as base64 PNG.\n")
         f.write("extends RefCounted\n\n")
         f.write("const ART_B64 := {\n")
-        for name in ("bg", "heroes", "minions", "siege", "structures", "clouds", "ui_skills", "ui_sword", "ui_misc"):
+        for name in ("bg", "heroes", "minions", "siege", "super", "structures", "clouds", "ui_skills", "ui_sword", "ui_misc"):
             f.write('\t"%s": "%s",\n' % (name, b64[name]))
         f.write("}\n")
     print("wrote", out, os.path.getsize(out), "bytes in %.1fs" % (time.time() - t0))

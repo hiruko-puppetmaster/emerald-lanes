@@ -245,66 +245,90 @@ func _draw_minimap(l: Dictionary) -> void:
 	var y0: float = r.position.y + 3.0
 	var mw: float = r.size.x - 6.0
 	var mh: float = r.size.y - 6.0
-	# translucent map backdrop with lighter/darker terrain bands
-	draw_rect(Rect2(x0, y0, mw, mh), Color(0.065, 0.155, 0.115, 0.97), true)
-	draw_rect(Rect2(x0, y0, mw, 7.0), Color(0.08, 0.195, 0.145, 0.85), true)
-	draw_rect(Rect2(x0, y0 + mh - 5.0, mw, 5.0), Color(0.055, 0.13, 0.105, 0.9), true)
-	# river
-	var rx: float = x0 + mw * (958.0 / 1920.0)
-	draw_rect(Rect2(round(rx) - 2.0, y0, 5.0, mh), Color(0.12, 0.34, 0.62, 0.58), true)
-	draw_rect(Rect2(round(rx) - 1.0, y0, 2.0, mh), Color(0.26, 0.58, 0.92, 0.62), true)
-	# lane
-	var pts := PackedVector2Array()
-	for pt in Data.LANE_POINTS:
-		pts.append(Vector2(x0 + pt.x / 1920.0 * mw, y0 + pt.y / 360.0 * mh))
-	draw_polyline(pts, Color(0.04, 0.07, 0.09, 0.75), 4.0)
-	draw_polyline(pts, Color(0.76, 0.66, 0.43, 0.92), 2.4)
+	var sc: float = mw / Data.WORLD.x
+	# grass backdrop + darker forest edges
+	draw_rect(Rect2(x0, y0, mw, mh), Color(0.075, 0.165, 0.115, 0.97), true)
+	draw_rect(Rect2(x0, y0, mw, 4.0), Color(0.05, 0.12, 0.085, 0.9), true)
+	draw_rect(Rect2(x0, y0 + mh - 4.0, mw, 4.0), Color(0.05, 0.12, 0.085, 0.9), true)
+	# river: diagonal S-curve + the two oval boss pools
+	var rv_pts := PackedVector2Array()
+	for i in range(29):
+		var s: float = 140.0 + float(i) * (1928.0 / 28.0)
+		var rp: Vector2 = Data.river_point(s, Data.river_k(s))
+		rv_pts.append(Vector2(x0 + rp.x * sc, y0 + rp.y * sc))
+	draw_polyline(rv_pts, Color(0.11, 0.33, 0.6, 0.9), 6.5)
+	draw_polyline(rv_pts, Color(0.25, 0.56, 0.9, 0.9), 3.4)
+	for c in Data.RIVER_POOLS:
+		var cp := Vector2(x0 + float(c.x) * sc, y0 + float(c.y) * sc)
+		_ellipse_fill(cp, Data.RIVER_POOL_RX * sc + 1.0, Data.RIVER_POOL_RY * sc + 1.0, Color(0.11, 0.33, 0.6, 0.92))
+		_ellipse_fill(cp, Data.RIVER_POOL_RX * sc, Data.RIVER_POOL_RY * sc, Color(0.24, 0.54, 0.89, 0.92))
+	# base plazas + three sand lanes
+	for c in Data.PLAZA_CENTERS:
+		var pc := Vector2(x0 + float(c.x) * sc, y0 + float(c.y) * sc)
+		_ellipse_fill(pc, Data.PLAZA_RX * sc, Data.PLAZA_RY * sc, Color(0.58, 0.52, 0.35, 0.62))
+	for lane in range(3):
+		var pts := PackedVector2Array()
+		for pt in Data.lane_centerline(lane):
+			pts.append(Vector2(x0 + float(pt.x) * sc, y0 + float(pt.y) * sc))
+		draw_polyline(pts, Color(0.04, 0.07, 0.09, 0.8), 4.0)
+		draw_polyline(pts, Color(0.76, 0.66, 0.43, 0.95), 2.2)
+	# three stone bridges
+	for b in Data.BRIDGES:
+		var bs: float = float(b.s)
+		var kc: float = Data.river_k(bs)
+		var hk: float = float(b.half_k) * 0.74
+		var ba: Vector2 = Data.river_point(bs, kc - hk)
+		var bb: Vector2 = Data.river_point(bs, kc + hk)
+		draw_line(Vector2(x0 + ba.x * sc, y0 + ba.y * sc), Vector2(x0 + bb.x * sc, y0 + bb.y * sc), Color(0.74, 0.78, 0.82, 0.95), 2.6)
 	# fountains
 	for f in Data.FOUNTAINS:
-		var fp: Vector2 = Vector2(x0 + f.x / 1920.0 * mw, y0 + f.y / 360.0 * mh)
+		var fp: Vector2 = Vector2(x0 + f.x * sc, y0 + f.y * sc)
 		draw_rect(Rect2(round(fp.x) - 1.0, round(fp.y) - 1.0, 3.0, 3.0), Color(0.42, 0.84, 1.0, 0.85), true)
 	# structures
 	for s in game.structures:
 		if not s.alive:
 			continue
-		var sp: Vector2 = Vector2(x0 + s.pos.x / 1920.0 * mw, y0 + s.pos.y / 360.0 * mh)
+		var sp: Vector2 = Vector2(x0 + s.pos.x * sc, y0 + s.pos.y * sc)
 		var sz: float = 5.0 if s.cls == "core" else 4.0
 		draw_rect(Rect2(round(sp.x - sz * 0.5) - 1.0, round(sp.y - sz * 0.5) - 1.0, sz + 2.0, sz + 2.0), Color(0.03, 0.05, 0.08, 0.95), true)
-		var sc: Color = Color(0.55, 0.58, 0.66)
+		var stc: Color = Color(0.55, 0.58, 0.66)
 		if s.vulnerable:
-			sc = Data.TEAM_COLOR[int(s.team)]
-		draw_rect(Rect2(round(sp.x - sz * 0.5), round(sp.y - sz * 0.5), sz, sz), sc, true)
+			stc = Data.TEAM_COLOR[int(s.team)]
+		draw_rect(Rect2(round(sp.x - sz * 0.5), round(sp.y - sz * 0.5), sz, sz), stc, true)
 		if s.vulnerable and s.cls == "core":
-			draw_rect(Rect2(round(sp.x - sz * 0.5) + 1.0, round(sp.y - sz * 0.5) + 1.0, sz - 2.0, sz - 2.0), sc.lightened(0.45), true)
+			draw_rect(Rect2(round(sp.x - sz * 0.5) + 1.0, round(sp.y - sz * 0.5) + 1.0, sz - 2.0, sz - 2.0), stc.lightened(0.45), true)
 	# minions
 	for m in game.minions:
 		if not m.alive:
 			continue
-		var mp: Vector2 = Vector2(x0 + m.pos.x / 1920.0 * mw, y0 + m.pos.y / 360.0 * mh)
+		var mp: Vector2 = Vector2(x0 + m.pos.x * sc, y0 + m.pos.y * sc)
 		var mc: Color = Data.TEAM_COLOR[int(m.team)].lightened(0.28)
-		draw_rect(Rect2(round(mp.x) - 1.0, round(mp.y) - 1.0, 2.0, 2.0), mc, true)
+		if m.kind == "super":
+			draw_rect(Rect2(round(mp.x) - 2.0, round(mp.y) - 2.0, 4.0, 4.0), mc, true)
+		else:
+			draw_rect(Rect2(round(mp.x) - 1.0, round(mp.y) - 1.0, 2.0, 2.0), mc, true)
 	# heroes
 	for hh in game.heroes:
 		if not hh.alive:
 			continue
-		var hp: Vector2 = Vector2(x0 + hh.pos.x / 1920.0 * mw, y0 + hh.pos.y / 360.0 * mh)
+		var hp: Vector2 = Vector2(x0 + hh.pos.x * sc, y0 + hh.pos.y * sc)
 		if hh.is_player:
 			var pulse: float = 0.6 + 0.4 * sin(game.menu_t * 8.0)
-			_ring(hp, 3.6 + pulse, 1.0, ColOr(Data.GOLD, 0.5 + 0.4 * pulse), 10)
+			_ring(hp, 3.4 + pulse, 1.0, ColOr(Data.GOLD, 0.5 + 0.4 * pulse), 10)
 			draw_rect(Rect2(round(hp.x) - 1.0, round(hp.y) - 1.0, 3.0, 3.0), Data.GOLD, true)
 		else:
 			draw_rect(Rect2(round(hp.x) - 2.0, round(hp.y) - 2.0, 4.0, 4.0), Color(0.03, 0.05, 0.08, 0.9), true)
 			draw_rect(Rect2(round(hp.x) - 1.0, round(hp.y) - 1.0, 2.0, 2.0), Data.TEAM_COLOR[int(hh.team)].lightened(0.4), true)
 	# camera view rect
 	var vp: Vector2 = game._vp()
-	var vx: float = x0 + (float(game.cam_pos.x) - vp.x * 0.5) / 1920.0 * mw
-	var vy: float = y0 + clampf(float(game.cam_pos.y) - vp.y * 0.5, 0.0, 360.0) / 360.0 * mh
-	var vr := Rect2(vx, vy, vp.x / 1920.0 * mw, minf(1.0, vp.y / 360.0) * mh)
+	var vx: float = x0 + (float(game.cam_pos.x) - vp.x * 0.5) * sc
+	var vy: float = y0 + (float(game.cam_pos.y) - vp.y * 0.5) * sc
+	var vr := Rect2(vx, vy, vp.x * sc, vp.y * sc)
 	vr.position.x = clampf(vr.position.x, x0, x0 + mw)
 	vr.size.x = minf(vr.size.x, x0 + mw - vr.position.x)
 	vr.position.y = clampf(vr.position.y, y0, y0 + mh)
 	vr.size.y = minf(vr.size.y, y0 + mh - vr.position.y)
-	draw_rect(vr, Color(1.0, 1.0, 1.0, 0.34), false, 1.0)
+	draw_rect(vr, Color(1.0, 1.0, 1.0, 0.38), false, 1.0)
 
 
 func _draw_hp_bar(bar_r: Rect2, frac: float, shield_frac: float) -> void:
@@ -935,7 +959,7 @@ func _draw_menu(vp: Vector2, l: Dictionary) -> void:
 	var cx: float = vp.x * 0.5
 	Art.text(self, "EMERALD LANES", Vector2(cx + 2.0, 21.0 + 2.0), Color(0.02, 0.1, 0.08, 0.9), 3, 1, false)
 	Art.text(self, "EMERALD LANES", Vector2(cx, 21.0), Color(0.72, 0.96, 0.55), 3, 1, false)
-	Art.text(self, "PIXEL ART 1-LANE MOBA PROTOTYPE", Vector2(cx, 46.0), Data.GOLD, 1, 1, true)
+	Art.text(self, "PIXEL ART 3-LANE MOBA PROTOTYPE", Vector2(cx, 46.0), Data.GOLD, 1, 1, true)
 	# hero cards
 	var cw: float = 100.0
 	var chh: float = 94.0

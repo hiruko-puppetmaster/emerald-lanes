@@ -2,11 +2,18 @@ extends RefCounted
 ## Gameplay data tables, tuning constants and shared HUD layout for Emerald Lanes.
 
 const VIEW := Vector2(480.0, 270.0)
-const WORLD := Vector2(1920.0, 360.0)
+const WORLD := Vector2(2208.0, 2208.0)
 const BLUE := 0
 const RED := 1
 const TEAM_NAMES := ["BLUE", "RED"]
 const MAX_LEVEL := 15
+
+# The three classic MOBA lanes of the 180-degree symmetric square map.
+const LANE_TOP := 0
+const LANE_MID := 1
+const LANE_BOT := 2
+const LANE_IDS := ["top", "mid", "bottom"]
+const LANE_NAMES := ["TOP", "MID", "BOT"]
 
 # --- skill leveling (MLBB-style) ---
 # Every hero level grants one skill point (15 total at level 15). Skills 1 and
@@ -36,81 +43,291 @@ const HEAL := Color(0.4, 0.96, 0.52, 1.0)
 const DANGER := Color(1.0, 0.365, 0.31, 1.0)
 const WHITE := Color(1.0, 1.0, 1.0, 1.0)
 
-# --- world layout ---
-const FOUNTAINS := [Vector2(96.0, 180.0), Vector2(1824.0, 180.0)]
+# --- world layout (v2 3-lane square map, 2208 x 2208) ---
+# Blue base is the bottom-left plaza, red base the top-right plaza. The map is
+# 180-degree symmetric: rotate any point around (WORLD / 2) and teams swap.
+const FOUNTAINS := [Vector2(190.0, 2000.0), Vector2(2018.0, 208.0)]
 const FOUNTAIN_RADIUS := 72.0
-const PLAZA_RX := 130.0
-const PLAZA_RY := 84.0
-const PLAZA_CENTERS := [Vector2(176.0, 180.0), Vector2(1744.0, 180.0)]
-
-# Full lane polyline (blue base -> red base), used by debug overlay and walkability.
-const LANE_POINTS := [
-	Vector2(228.0, 190.0), Vector2(330.0, 180.0), Vector2(400.0, 180.0), Vector2(620.0, 180.0),
-	Vector2(770.0, 166.0), Vector2(960.0, 198.0), Vector2(1150.0, 166.0), Vector2(1300.0, 180.0),
-	Vector2(1520.0, 180.0), Vector2(1692.0, 180.0), Vector2(1744.0, 190.0),
+const PLAZA_RX := 184.0
+const PLAZA_RY := 142.0
+const PLAZA_CENTERS := [Vector2(290.0, 1918.0), Vector2(1918.0, 290.0)]
+const HERO_SPAWNS := [
+	[Vector2(180.0, 2030.0), Vector2(212.0, 1988.0), Vector2(152.0, 1962.0)],
+	[Vector2(2028.0, 178.0), Vector2(1996.0, 220.0), Vector2(2056.0, 246.0)],
 ]
-# Waypoints minions follow (blue direction; red uses the reversed list with an exit step).
-# The route weaves around all three towers on each side: above the inner tower,
-# below the middle tower and below the outer tower, so it stays clear of every
-# tower body while keeping the base-to-mid trip at ~16 s.
-const MINION_ROUTE := [
-	Vector2(258.0, 184.0), Vector2(330.0, 177.0),
-	Vector2(331.0, 153.0), Vector2(389.0, 153.0), Vector2(440.0, 180.0),
-	Vector2(528.0, 206.0), Vector2(540.0, 207.0), Vector2(612.0, 207.0),
-	Vector2(700.0, 202.0), Vector2(790.0, 198.0), Vector2(960.0, 198.0),
-	Vector2(1130.0, 198.0), Vector2(1220.0, 202.0), Vector2(1308.0, 207.0),
-	Vector2(1380.0, 207.0), Vector2(1392.0, 206.0), Vector2(1480.0, 180.0),
-	Vector2(1531.0, 153.0), Vector2(1589.0, 153.0), Vector2(1590.0, 177.0),
-	Vector2(1662.0, 184.0),
+# [team][lane] (top, mid, bottom) - matches the map pack spawn markers.
+const MINION_SPAWNS := [
+	[Vector2(286.0, 1720.0), Vector2(470.0, 1738.0), Vector2(540.0, 1920.0)],
+	[Vector2(1668.0, 288.0), Vector2(1738.0, 470.0), Vector2(1922.0, 488.0)],
 ]
-const WALK_LANE_HALF := 47.0
-# Heroes and minions may roam the whole lane band, including the grass between
-# the lane strip and the forest edge. The winding river blocks movement except
-# across the bridge deck (see tools/gen_bg.py for the matching art geometry).
-const WALK_X_MIN := 24.0
-const WALK_X_MAX := 1896.0
-const WALK_Y_MIN := 100.0
-const WALK_Y_MAX := 256.0
-const RIVER_R := 23.0
-# Bridge deck plus outer rail footprint (art: deck y 167..229, rails x 912..1004).
-const BRIDGE_DECK := Rect2(912.0, 167.0, 92.0, 63.0)
+# Jungle camp markers (pack positions.txt); the two boss pits sit at (770,770)
+# and (1438,1438) in the river pools.
+const CAMP_SITES := [
+	Vector2(540.0, 880.0), Vector2(480.0, 1360.0), Vector2(680.0, 1260.0),
+	Vector2(860.0, 1660.0), Vector2(1260.0, 1680.0), Vector2(1668.0, 1328.0),
+	Vector2(1728.0, 848.0), Vector2(1528.0, 948.0), Vector2(1348.0, 548.0),
+	Vector2(948.0, 528.0),
+]
+const BOSS_PITS := [Vector2(770.0, 770.0), Vector2(1438.0, 1438.0)]
+const CAMP_COLORS := ["blue", "green", "purple", "red", "yellow", "blue", "yellow", "green", "purple", "red"]
+
+# Lane centre geometry. Sand lanes are 118 px wide (half 59); the top lane
+# follows the left edge and top edge with a rounded arc at the top-left corner,
+# the bottom lane mirrors it at the bottom-right corner, and mid is the main
+# diagonal x + y = 2208.
+const LANE_HALF := 59.0
+const WALK_LANE_HALF := 59.0
+const LANE_CORNER_R := 135.0
+const CORNER_TL := Vector2(420.0, 420.0)
+const CORNER_BR := Vector2(1788.0, 1788.0)
+const ROUTE_OFFSET := 34.0
+const ROUTE_ARC_R := 101.0
+# Minion routes are offset from tower centre lines by 34 px so every wave
+# clears tower bodies (body R 15) with comfortable margin.
+const TOP_LANE_X := 285.0
+const TOP_LANE_Y := 285.0
+const BOT_LANE_Y := 1923.0
+const RIGHT_LANE_X := 1923.0
+
+# Walkable square inside the map border frame.
+const WALK_X_MIN := 92.0
+const WALK_X_MAX := 2116.0
+const WALK_Y_MIN := 92.0
+const WALK_Y_MAX := 2116.0
+
+# River: parameterised by s = (x + y) / 2 along the main diagonal and
+# k = (x - y) / sqrt(2) perpendicular to it (positive = north-east bank).
+# The centreline follows the pack's S-curve (odd-symmetric around s = 1104),
+# with wide circular boss pools at s = 770 and s = 1438.
+const RIVER_HALF := 62.0
+# Wide oval boss pools in the river (measured from the pack). 180-degree
+# symmetric: the second pool is the rotation of the first around the centre.
+const RIVER_POOL_RX := 157.0
+const RIVER_POOL_RY := 124.0
+const RIVER_POOLS := [Vector2(770.0, 770.0), Vector2(1438.0, 1438.0)]
+const RIVER_K_TABLE := [
+	[0.0, 0.0], [200.0, 0.0], [280.0, 0.0], [400.0, 0.0], [450.0, 45.0],
+	[500.0, -35.0], [560.0, -25.0], [610.0, -10.0], [660.0, 18.0],
+	[710.0, -10.0], [770.0, 0.0], [830.0, 12.0], [880.0, -50.0],
+	[920.0, -90.0], [970.0, -72.0], [1020.0, -38.0], [1065.0, -12.0],
+	[1104.0, 0.0],
+]
+# Three stone bridges cross the river perpendicular to the diagonal at the
+# top-left corner arc, map centre and bottom-right corner arc. Each is an
+# oriented walkable rectangle in (s, k) river coordinates.
+const BRIDGES := [
+	{"s": 350.0, "half_s": 44.0, "half_k": 108.0},
+	{"s": 1104.0, "half_s": 44.0, "half_k": 108.0},
+	{"s": 1858.0, "half_s": 44.0, "half_k": 108.0},
+]
 
 
-static func river_center(y: float) -> float:
-	return 958.0 + 9.0 * sin(y * 0.034) + 3.5 * sin(y * 0.085 + 1.0)
+static func river_coords(p: Vector2) -> Vector2:
+	return Vector2((p.x + p.y) * 0.5, (p.x - p.y) * 0.7071067811865476)
 
 
-static func river_half_width(y: float) -> float:
-	return RIVER_R + 2.2 * sin(y * 0.05 + 0.7)
+static func river_point(s: float, k: float) -> Vector2:
+	return Vector2(s + k * 0.7071067811865476, s - k * 0.7071067811865476)
+
+
+static func _river_k_base(s: float) -> float:
+	var sc: float = clampf(s, 0.0, 1104.0)
+	var tbl: Array = RIVER_K_TABLE
+	for i in range(tbl.size() - 1):
+		var a: Array = tbl[i]
+		var b: Array = tbl[i + 1]
+		if sc >= float(a[0]) and sc <= float(b[0]):
+			var t: float = (sc - float(a[0])) / maxf(0.001, float(b[0]) - float(a[0]))
+			# smoothstep gives a soft, organic river bend without extra samples
+			t = t * t * (3.0 - 2.0 * t)
+			return lerpf(float(a[1]), float(b[1]), t)
+	return 0.0
+
+
+## River centreline k-offset at diagonal position s (odd-symmetric around the map centre).
+static func river_k(s: float) -> float:
+	var sc: float = clampf(s, 0.0, 2208.0)
+	if sc > 1104.0:
+		return -_river_k_base(2208.0 - sc)
+	return _river_k_base(sc)
+
+
+## Half width of the diagonal river band at position s (the boss pools are
+## separate ovals tested in river_water_at).
+static func river_half_width(s: float) -> float:
+	return RIVER_HALF + 3.0 * sin(s * 0.018)
+
+
+static func in_river_pool(p: Vector2, r: float = 0.0) -> bool:
+	var m: float = 5.0 + r * 0.5
+	for c in RIVER_POOLS:
+		var dx: float = (p.x - float(c.x)) / (RIVER_POOL_RX + m)
+		var dy: float = (p.y - float(c.y)) / (RIVER_POOL_RY + m)
+		if dx * dx + dy * dy <= 1.0:
+			return true
+	return false
+
+
+static func river_water_at(p: Vector2, r: float = 0.0) -> bool:
+	var rc: Vector2 = river_coords(p)
+	if absf(rc.y - river_k(rc.x)) <= river_half_width(rc.x) + 5.0 + r * 0.5:
+		return true
+	return in_river_pool(p, r)
+
+
+static func on_bridge(p: Vector2, r: float = 0.0) -> bool:
+	var rc: Vector2 = river_coords(p)
+	for b in BRIDGES:
+		var ks: float = float(b.s)
+		if absf(rc.x - ks) <= float(b.half_s) - r and absf(rc.y - river_k(ks)) <= float(b.half_k) - r:
+			return true
+	return false
+
+
+static func _push_line(out: Array, a: Vector2, b: Vector2, step: float = 110.0) -> void:
+	var d: Vector2 = b - a
+	var n: int = maxi(1, int(ceil(d.length() / maxf(1.0, step))))
+	for i in range(1, n + 1):
+		out.append(a.lerp(b, float(i) / float(n)))
+
+
+static func _push_arc(out: Array, c: Vector2, r: float, a0: float, a1: float, steps: int = 4) -> void:
+	for i in range(1, steps + 1):
+		var a: float = lerpf(a0, a1, float(i) / float(steps))
+		out.append(c + Vector2(cos(a), sin(a)) * r)
+
+
+## Lane centreline for one lane, walking from the blue base toward the red base.
+static func lane_centerline(lane: int) -> Array:
+	var out: Array = []
+	match lane:
+		LANE_TOP:
+			out.append(Vector2(286.0, 1840.0))
+			out.append(Vector2(286.0, 1720.0))
+			out.append(Vector2(TOP_LANE_X, 1720.0))
+			out.append(Vector2(TOP_LANE_X, 420.0))
+			_push_arc(out, CORNER_TL, LANE_CORNER_R, PI, PI * 1.5, 6)
+			_push_line(out, Vector2(420.0, TOP_LANE_Y), Vector2(1640.0, TOP_LANE_Y), 120.0)
+			_push_line(out, Vector2(1640.0, TOP_LANE_Y), Vector2(1918.0, 290.0), 130.0)
+		LANE_MID:
+			out.append(Vector2(380.0, 1828.0))
+			out.append(Vector2(470.0, 1738.0))
+			_push_line(out, Vector2(470.0, 1738.0), Vector2(1738.0, 470.0), 120.0)
+			_push_line(out, Vector2(1738.0, 470.0), Vector2(1918.0, 290.0), 130.0)
+		LANE_BOT:
+			out.append(Vector2(410.0, 1920.0))
+			out.append(Vector2(540.0, 1920.0))
+			out.append(Vector2(540.0, BOT_LANE_Y))
+			out.append(Vector2(CORNER_BR.x, BOT_LANE_Y))
+			_push_arc(out, CORNER_BR, LANE_CORNER_R, PI * 0.5, 0.0, 6)
+			_push_line(out, Vector2(RIGHT_LANE_X, CORNER_BR.y), Vector2(RIGHT_LANE_X, 488.0), 120.0)
+			_push_line(out, Vector2(RIGHT_LANE_X, 488.0), Vector2(1918.0, 290.0), 130.0)
+	return out
+
+
+## All three lane centreline polylines (blue -> red direction).
+static func lane_centerlines() -> Array:
+	return [lane_centerline(LANE_TOP), lane_centerline(LANE_MID), lane_centerline(LANE_BOT)]
+
+
+## Blue team minion routes for top / mid / bottom, blue base -> red core.
+## Every route keeps a 34 px offset from tower centre lines (clearance > 10 px
+## from structure bodies even for siege minions).
+static func blue_routes() -> Array:
+	var top: Array = []
+	top.append(Vector2(286.0, 1720.0))
+	_push_line(top, Vector2(286.0, 1720.0), Vector2(319.0, 1660.0), 999.0)
+	_push_line(top, Vector2(319.0, 1660.0), Vector2(319.0, 420.0), 112.0)
+	_push_arc(top, CORNER_TL, ROUTE_ARC_R, PI, PI * 1.5, 4)
+	_push_line(top, Vector2(420.0, 319.0), Vector2(1760.0, 319.0), 116.0)
+	_push_line(top, Vector2(1760.0, 319.0), Vector2(1918.0, 290.0), 999.0)
+
+	var mid: Array = []
+	mid.append(Vector2(470.0, 1738.0))
+	mid.append(Vector2(494.0, 1762.0))
+	_push_line(mid, Vector2(494.0, 1762.0), Vector2(1823.0, 433.0), 124.0)
+	_push_line(mid, Vector2(1823.0, 433.0), Vector2(1918.0, 290.0), 999.0)
+
+	var bot: Array = []
+	bot.append(Vector2(540.0, 1920.0))
+	_push_line(bot, Vector2(540.0, 1920.0), Vector2(590.0, 1889.0), 999.0)
+	_push_line(bot, Vector2(590.0, 1889.0), Vector2(1788.0, 1889.0), 116.0)
+	_push_arc(bot, CORNER_BR, ROUTE_ARC_R, PI * 0.5, 0.0, 4)
+	_push_line(bot, Vector2(1889.0, 1788.0), Vector2(1889.0, 490.0), 116.0)
+	_push_line(bot, Vector2(1889.0, 490.0), Vector2(1918.0, 290.0), 999.0)
+	return [top, mid, bot]
+
+
+static func _mirror_route(src: Array) -> Array:
+	var out: Array = []
+	for p in src:
+		out.append(Vector2(WORLD.x - float(p.x), WORLD.y - float(p.y)))
+	return out
+
+
+## Red team minion routes for top / mid / bottom. Derived by 180-degree rotation
+## of the blue routes: blue top mirrors into red bottom, mid mirrors into mid.
+static func red_routes() -> Array:
+	var b: Array = blue_routes()
+	return [_mirror_route(b[LANE_BOT]), _mirror_route(b[LANE_MID]), _mirror_route(b[LANE_TOP])]
+
 
 # --- minion waves ---
-# Waves spawn every 30 s starting at 0:10 (0:40, 1:10, ...). Base minion speeds
-# put a wave in mid lane about 16 s after spawning (melee/caster 46 px/s along
-# the ~755 px half-route); siege engines are slower. This lane is the only lane
-# in the prototype, so there are no side-lane travel times to configure.
-# Speed keeps the same 30 s spawn timer for the whole match: a small ramp each
-# minute plus a chunkier boost at 12:00, capped at +60%.
+# First wave at 0:10, then every 30 s. Each lane and team fields a standard
+# wave of 3 melee + 2 ranged (caster/lancer) + 1 siege, plus a super minion
+# every wave once the enemy inner (tier 2) tower in that lane is down.
 const WAVE_INTERVAL := 30.0
 const FIRST_WAVE_DELAY := 10.0
-const MINION_SPEED_RAMP_PER_MIN := 0.015
-const MINION_SPEED_BOOST_TIME := 720.0
-const MINION_SPEED_BOOST := 0.15
-const MINION_SPEED_MAX_MULT := 1.6
+const WAVE_COMPOSITION := ["melee", "melee", "melee", "caster", "caster", "siege"]
 
-# --- structures (3 towers per team: tier 0 outer, tier 1 middle, tier 2 inner, then core) ---
-# Blue structures are listed core -> inner -> middle -> outer, red outer -> middle -> inner -> core.
-# Towers are 216 px apart (100 px attack radius leaves a 16 px safe seam between adjacent circles)
-# and 336 px separate the two outer towers around mid lane. Outer towers sit on the sloped lane
-# centre (y = 169.705 at x = 792 / 1128).
+# Call of Charging: minion movement speed gains +4 px/s per full match minute,
+# capped at +32 px/s (reached at 8:00). HP, attack damage and gold bounty grow
+# smoothly with match time as well (capped at 12 minutes so late game stays sane).
+const MINION_SPEED_BONUS_PER_MIN := 4.0
+const MINION_SPEED_BONUS_MAX := 32.0
+const MINION_SCALE_CAP_MIN := 12.0
+const MINION_HP_GROWTH_PER_MIN := 0.075
+const MINION_DMG_GROWTH_PER_MIN := 0.045
+const MINION_GOLD_GROWTH_PER_MIN := 0.025
+# Tiny extra growth per wave number on top of the smooth match-time scaling.
+const MINION_HP_WAVE_GROWTH := 0.008
+const MINION_DMG_WAVE_GROWTH := 0.005
+
+# --- minion combat / rewards ---
+const REWARD_RADIUS := 140.0
+const PROXIMITY_GOLD_SHARE := 0.8
+const BACKDOOR_SHIELD := 0.6
+const MINION_LEASH_EXTRA := 30.0
+const HERO_ATTACK_TRACK_TIME := 2.5
+const MINION_STATE_MARCH := "march"
+const MINION_STATE_COMBAT := "combat"
+
+# --- structures ---
+# 3 lanes x 3 towers per team (tier 0 outer -> 1 middle -> 2 inner) + 1 core.
+# Towers are vulnerable in tier order inside their lane; a core unlocks as soon
+# as ANY enemy inner (tier 2) tower falls. Pack spawn measurements place the
+# towers on the lane centre lines; all 20 entries are 180-degree symmetric.
 const STRUCTURES := [
-	{"team": 0, "cls": "core", "pos": Vector2(176.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
-	{"team": 0, "cls": "tower", "pos": Vector2(360.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "cls": "tower", "pos": Vector2(576.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "cls": "tower", "pos": Vector2(792.0, 169.7053), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 1, "cls": "tower", "pos": Vector2(1128.0, 169.7053), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "tower", "pos": Vector2(1344.0, 180.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "tower", "pos": Vector2(1560.0, 180.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "cls": "core", "pos": Vector2(1744.0, 180.0), "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
+	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 1590.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 1230.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 830.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(534.0, 1674.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(714.0, 1494.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(899.0, 1309.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(646.0, 1923.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1006.0, 1923.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1406.0, 1923.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": -1, "cls": "core", "pos": Vector2(290.0, 1918.0), "tier": 0, "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
+	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(802.0, 285.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(1202.0, 285.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(1562.0, 285.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1309.0, 899.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1494.0, 714.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1674.0, 534.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 1378.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 978.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 618.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": -1, "cls": "core", "pos": Vector2(1918.0, 290.0), "tier": 0, "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
 ]
 
 # --- hero roles and attack ranges ---
@@ -195,10 +412,13 @@ const HEROES := {
 }
 
 # --- minions ---
+# Melee (Infantry), Ranged (Lancer / "caster" key kept for save and test
+# compatibility), Siege (Cannon) and the lane-empowered Super Minion.
 const MINIONS := {
-	"melee": {"hp": 250.0, "dmg": 14.0, "reach": 20.0, "aggro": 58.0, "rate": 1.0, "speed": 46.0, "radius": 5.5, "gold": 20, "xp": 26, "proj": "", "sheet_row": 0, "struct_mult": 1.0},
-	"caster": {"hp": 160.0, "dmg": 19.0, "reach": 64.0, "aggro": 74.0, "rate": 1.25, "speed": 46.0, "radius": 5.0, "gold": 18, "xp": 22, "proj": "minion_orb", "sheet_row": 1, "struct_mult": 1.0},
-	"siege": {"hp": 500.0, "dmg": 30.0, "reach": 82.0, "aggro": 92.0, "rate": 1.5, "speed": 38.0, "radius": 8.0, "gold": 50, "xp": 55, "proj": "siege_orb", "sheet_row": 0, "struct_mult": 1.5},
+	"melee": {"name": "INFANTRY", "hp": 250.0, "dmg": 14.0, "reach": 20.0, "aggro": 58.0, "rate": 1.0, "speed": 46.0, "radius": 5.5, "gold": 20, "xp": 26, "proj": "", "sheet_row": 0, "struct_mult": 1.0, "sprite": "small"},
+	"caster": {"name": "LANCER", "hp": 170.0, "dmg": 21.0, "reach": 66.0, "aggro": 78.0, "rate": 1.2, "speed": 46.0, "radius": 5.0, "gold": 19, "xp": 24, "proj": "minion_orb", "sheet_row": 1, "struct_mult": 1.0, "sprite": "small"},
+	"siege": {"name": "CANNON", "hp": 520.0, "dmg": 32.0, "reach": 84.0, "aggro": 94.0, "rate": 1.45, "speed": 40.0, "radius": 8.0, "gold": 55, "xp": 60, "proj": "siege_orb", "sheet_row": 0, "struct_mult": 1.6, "sprite": "siege"},
+	"super": {"name": "SUPER MINION", "hp": 1100.0, "dmg": 55.0, "reach": 30.0, "aggro": 70.0, "rate": 1.1, "speed": 44.0, "radius": 7.0, "gold": 80, "xp": 95, "proj": "", "sheet_row": 0, "struct_mult": 1.8, "sprite": "super"},
 }
 
 
@@ -266,10 +486,8 @@ static func skill_rank_value(sk: Dictionary, key: String, rank: int) -> float:
 	return float(arr[idx])
 
 
-## XP required to advance from `level` to `level + 1`. The curve is linear
-## (80 XP for level 2 up to 310 XP for level 15, 3850 XP in total), tuned so
-## autoplay matches still finish in roughly the old 8-16 minute window with 15
-## levels and rank-based skills instead of level-scaled skills.
+## XP required to advance from `level` to `level + 1`. Linear curve (3850 XP in
+## total), tuned so bot matches finish in a compact 7-13 minute window.
 static func xp_needed(level: int) -> float:
 	return 80.0 + 30.0 * float(level - 1)
 
@@ -288,14 +506,46 @@ static func respawn_time(level: int) -> float:
 	return 5.0 + 1.9 * float(level)
 
 
-## Global minion movement multiplier at match time `t` (seconds). Starts at 1.0x
-## (mid-lane arrival ~16.1 s), ramps 1.5% per minute and gets an extra +15% at
-## 12:00, capped at 1.6x. Wave spawn timing is independent of this value.
+## Call of Charging: additive minion speed bonus in px/s at match time `t`.
+static func minion_speed_bonus(t: float) -> float:
+	return minf(MINION_SPEED_BONUS_MAX, maxf(0.0, t) / 60.0 * MINION_SPEED_BONUS_PER_MIN)
+
+
+## Current minion movement speed in px/s: kind base speed + Call of Charging bonus.
+static func minion_speed(kind: String, t: float) -> float:
+	return float(MINIONS[kind].speed) + minion_speed_bonus(t)
+
+
+## Global melee-equivalent speed ratio for HUD/debug readouts.
 static func minion_speed_mult(t: float) -> float:
-	var m: float = 1.0 + MINION_SPEED_RAMP_PER_MIN * maxf(0.0, t) / 60.0
-	if t >= MINION_SPEED_BOOST_TIME:
-		m += MINION_SPEED_BOOST
-	return minf(m, MINION_SPEED_MAX_MULT)
+	return (46.0 + minion_speed_bonus(t)) / 46.0
+
+
+## Smooth match-time scaling for minion stats (capped at 12 minutes).
+static func _minion_time_min(t: float) -> float:
+	return minf(maxf(0.0, t) / 60.0, MINION_SCALE_CAP_MIN)
+
+
+static func minion_hp_mult(t: float) -> float:
+	return 1.0 + MINION_HP_GROWTH_PER_MIN * _minion_time_min(t)
+
+
+static func minion_dmg_mult(t: float) -> float:
+	return 1.0 + MINION_DMG_GROWTH_PER_MIN * _minion_time_min(t)
+
+
+static func minion_gold_mult(t: float) -> float:
+	return 1.0 + MINION_GOLD_GROWTH_PER_MIN * _minion_time_min(t)
+
+
+## Combined wave HP / damage multipliers: smooth match-time growth plus a small
+## per-wave increment (wave is 1-based).
+static func minion_wave_hp_mult(wave: int, t: float) -> float:
+	return minion_hp_mult(t) * (1.0 + MINION_HP_WAVE_GROWTH * float(maxi(0, wave - 1)))
+
+
+static func minion_wave_dmg_mult(wave: int, t: float) -> float:
+	return minion_dmg_mult(t) * (1.0 + MINION_DMG_WAVE_GROWTH * float(maxi(0, wave - 1)))
 
 
 const TUTORIAL_LINES := [
@@ -307,23 +557,22 @@ const TUTORIAL_LINES := [
 
 
 ## Shared HUD layout in logical viewport coordinates (also used for touch hit-tests).
-## Top-left: minimap + hero card + POINTS / AUTO skill-level strip. Top-centre:
-## clock + team kills. Top-right: gold/KDA with the pause button fused to its right
-## edge. Bottom-left: joystick pulled inward for thumb reach. Bottom-right: sword
-## button with three skills arcing around it, hero / structure target helpers and
-## per-skill "+" upgrade badges. A wide clear gap runs between the two bottom
-## clusters for the aim pill, pref banner and tutorial. All coordinates are logical
-## pixels and fit both 480x270 (16:9) and 600x270 (20:9).
+## Top-left: square minimap + hero card + POINTS / AUTO skill-level strip.
+## Top-centre: clock + team kills. Top-right: gold/KDA with the pause button fused
+## to its right edge. Bottom-left: joystick pulled inward for thumb reach.
+## Bottom-right: sword button with three skills arcing around it, hero / structure
+## target helpers and per-skill "+" upgrade badges. A wide clear gap runs between
+## the two bottom clusters for the aim pill, pref banner and tutorial.
 static func hud_layout(vp: Vector2) -> Dictionary:
 	var w: float = vp.x
 	var h: float = vp.y
 	var atk := Vector2(w - 88.0, h - 72.0)
 	var skills := [atk + Vector2(-62.0, 21.0), atk + Vector2(-55.0, -34.0), atk + Vector2(4.0, -65.0)]
 	return {
-		"minimap": Rect2(4.0, 4.0, 126.0, 28.0),
-		"hero_card": Rect2(4.0, 35.0, 126.0, 40.0),
-		"sp": Rect2(4.0, 79.0, 56.0, 16.0),
-		"auto": Rect2(64.0, 79.0, 66.0, 16.0),
+		"minimap": Rect2(4.0, 4.0, 88.0, 88.0),
+		"hero_card": Rect2(4.0, 95.0, 126.0, 40.0),
+		"sp": Rect2(4.0, 139.0, 56.0, 16.0),
+		"auto": Rect2(64.0, 139.0, 66.0, 16.0),
 		"score": Rect2(round(w * 0.5 - 66.0), 4.0, 132.0, 30.0),
 		"info": Rect2(w - 104.0, 4.0, 76.0, 30.0),
 		"pause": Rect2(w - 28.0, 4.0, 24.0, 30.0),

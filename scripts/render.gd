@@ -276,6 +276,18 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 
 static func _draw_minion(ci: CanvasItem, m) -> void:
 	var team_row: int = 0 if m.team == Data.BLUE else 2
+	if m.kind == "super":
+		var tex_s := Art.tex("super")
+		_shadow(ci, m.pos, 8.5, 3.6, 0.36)
+		var frame_s: int = 1 if (m.moving and int(m.anim_t * 7.0) % 2 == 1) else 0
+		var row_s: int = 0 if m.team == Data.BLUE else 1
+		var src_s := Rect2(float(frame_s) * 24.0, float(row_s) * 24.0, 24.0, 24.0)
+		var bob_s: float = -1.0 if (m.moving and frame_s == 1) else 0.0
+		var pos_s := Vector2(round(m.pos.x - 12.0), round(m.pos.y - 23.0 + bob_s))
+		ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 24.0, 24.0, int(m.face_sign)), src_s)
+		if m.hit_flash_t > 0.0:
+			ci.draw_texture_rect_region(tex_s, _flip_rect(pos_s, 24.0, 24.0, int(m.face_sign)), src_s, Color(2.6, 2.6, 2.6, 0.85))
+		return
 	if m.kind == "siege":
 		var tex := Art.tex("siege")
 		_shadow(ci, m.pos, 11.0, 4.2, 0.34)
@@ -458,10 +470,9 @@ static func _draw_bars(ci: CanvasItem, g) -> void:
 	for m in g.minions:
 		if not m.alive:
 			continue
-		var big: bool = m.kind == "siege"
-		var w3: float = 16.0 if big else 12.0
+		var w3: float = 18.0 if m.kind == "super" else (16.0 if m.kind == "siege" else 12.0)
 		var bx2: float = round(m.pos.x - w3 * 0.5)
-		var by3: float = round(m.pos.y - (28.0 if big else 20.0))
+		var by3: float = round(m.pos.y - (32.0 if m.kind == "super" else (28.0 if m.kind == "siege" else 20.0)))
 		var frac3: float = clampf(float(m.hp) / float(m.max_hp), 0.0, 1.0)
 		var col3: Color = Color(0.35, 0.72, 1.0) if m.team == Data.BLUE else Color(1.0, 0.4, 0.34)
 		if m.team != g.player.team:
@@ -647,33 +658,32 @@ static func _arc_points(c: Vector2, r: float, a0: float, a1: float, n: int) -> P
 # ===========================================================================
 # clouds + debug
 # ===========================================================================
-static func _draw_clouds(ci: CanvasItem, g) -> void:
-	var tex := Art.tex("clouds")
-	if tex == null:
-		return
-	var off: float = fmod(g.cloud_off, 480.0)
-	for layer in range(2):
-		var shift: float = off if layer == 0 else fmod(off * 0.62 + 173.0, 480.0)
-		var mod := Color(1, 1, 1, 0.5 if layer == 0 else 0.34)
-		for k in range(0, 6):
-			var x: float = round(-shift + float(k) * 480.0)
-			ci.draw_texture(tex, Vector2(x, 0.0), mod)
+static func _draw_clouds(_ci: CanvasItem, _g) -> void:
+	# The v2 square map is a top-down arena without a sky strip, so the old
+	# 480 px cloud overlay row is intentionally not drawn over the world.
+	return
 
 
 static func _draw_debug(ci: CanvasItem, g) -> void:
-	# lane polyline + waypoint routes
-	var lp := PackedVector2Array(Data.LANE_POINTS)
-	ci.draw_polyline(lp, Color(1.0, 1.0, 0.2, 0.85), 1.5)
-	for i in range(lp.size()):
-		ci.draw_rect(Rect2(lp[i].x - 2.0, lp[i].y - 2.0, 4.0, 4.0), Color(1.0, 0.4, 0.9, 0.9), true)
-	var rb := PackedVector2Array(g.route_blue)
-	ci.draw_polyline(rb, Color(0.3, 1.0, 1.0, 0.7), 1.0)
-	for pt in g.route_blue:
-		ci.draw_circle(pt, 2.0, Color(0.5, 1.0, 1.0, 0.9))
-	var rr := PackedVector2Array(g.route_red)
-	ci.draw_polyline(rr, Color(1.0, 0.5, 0.3, 0.7), 1.0)
-	for pt in g.route_red:
-		ci.draw_circle(pt, 2.0, Color(1.0, 0.6, 0.4, 0.9))
+	# lane centre lines (yellow) for all three lanes
+	for lane in range(g.lane_centers.size()):
+		var lp := PackedVector2Array(g.lane_centers[lane])
+		ci.draw_polyline(lp, Color(1.0, 1.0, 0.2, 0.85), 1.5)
+		for i in range(lp.size()):
+			ci.draw_rect(Rect2(lp[i].x - 2.0, lp[i].y - 2.0, 4.0, 4.0), Color(1.0, 0.4, 0.9, 0.9), true)
+	# blue routes (cyan) and red routes (orange) for top / mid / bottom
+	for lane in range(g.routes_blue.size()):
+		var rtb: Array = g.routes_blue[lane]
+		var rb := PackedVector2Array(rtb)
+		ci.draw_polyline(rb, Color(0.3, 1.0, 1.0, 0.7), 1.0)
+		for pt in rtb:
+			ci.draw_circle(pt, 2.0, Color(0.5, 1.0, 1.0, 0.9))
+	for lane in range(g.routes_red.size()):
+		var rtr: Array = g.routes_red[lane]
+		var rr := PackedVector2Array(rtr)
+		ci.draw_polyline(rr, Color(1.0, 0.5, 0.3, 0.7), 1.0)
+		for pt in rtr:
+			ci.draw_circle(pt, 2.0, Color(1.0, 0.6, 0.4, 0.9))
 	# structure ranges and aggro lines
 	for s in g.structures:
 		if not s.alive:
