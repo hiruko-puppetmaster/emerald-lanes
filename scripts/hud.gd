@@ -450,32 +450,68 @@ func _draw_score(l: Dictionary) -> void:
 	var x: float = r.position.x
 	var y: float = r.position.y
 	var w: float = r.size.x
+	var h: float = r.size.y
 	var cx: float = round(x + w * 0.5)
-	_panel(r, Data.GOLD, 3.0, 0.95, Color(0.05, 0.08, 0.145, 0.93))
-	# timer row
-	var t_str: String = _fmt_time(game.time)
-	var tw: float = float(Art.text_width(t_str, 1))
-	var line_y: float = y + 7.0
-	draw_line(Vector2(x + 22.0, line_y), Vector2(cx - tw * 0.5 - 7.0, line_y), ColOr(Data.GOLD, 0.32), 1.0)
-	draw_line(Vector2(cx + tw * 0.5 + 7.0, line_y), Vector2(x + w - 22.0, line_y), ColOr(Data.GOLD, 0.32), 1.0)
-	draw_rect(Rect2(cx - tw * 0.5 - 6.0, line_y - 1.0, 2.0, 2.0), ColOr(Data.GOLD, 0.5), true)
-	draw_rect(Rect2(cx + tw * 0.5 + 4.0, line_y - 1.0, 2.0, 2.0), ColOr(Data.GOLD, 0.5), true)
-	Art.text(self, t_str, Vector2(cx, y + 4.0), Data.UI_TEXT, 1, 1, true)
-	# divider
-	draw_line(Vector2(x + 10.0, y + 14.0), Vector2(x + w - 10.0, y + 14.0), Color(1.0, 1.0, 1.0, 0.10), 1.0)
-	draw_line(Vector2(x + 10.0, y + 15.0), Vector2(x + w - 10.0, y + 15.0), Color(0.0, 0.0, 0.0, 0.25), 1.0)
-	# team row
-	var row_y: float = y + 18.0
-	var blue_c: Color = Data.TEAM_LIGHT[0]
-	var red_c: Color = Data.TEAM_LIGHT[1]
-	draw_rect(Rect2(x + 8.0, row_y + 2.0, 3.0, 3.0), Data.TEAM_COLOR[0], true)
-	Art.text(self, "BLUE", Vector2(x + 14.0, row_y), blue_c, 1, 0, true)
-	draw_rect(Rect2(x + w - 11.0, row_y + 2.0, 3.0, 3.0), Data.TEAM_COLOR[1], true)
-	Art.text(self, "RED", Vector2(x + w - 15.0, row_y), red_c, 1, 2, true)
-	Art.text(self, "%d  VS  %d" % [int(game.team_kills[0]), int(game.team_kills[1])], Vector2(cx, row_y), Data.GOLD, 1, 1, true)
-	# team colour trims on the bottom edge
-	draw_rect(Rect2(x + 4.0, y + r.size.y - 3.0, 26.0, 1.0), ColOr(Data.TEAM_COLOR[0], 0.85), true)
-	draw_rect(Rect2(x + w - 30.0, y + r.size.y - 3.0, 26.0, 1.0), ColOr(Data.TEAM_COLOR[1], 0.85), true)
+	# Sleek MLBB-style translucent angled top strip: [Blue Kills | MM:SS | Red Kills]
+	var body := PackedVector2Array([
+		Vector2(x, y),
+		Vector2(x + w, y),
+		Vector2(x + w - 5.0, y + h),
+		Vector2(x + 5.0, y + h),
+	])
+	draw_colored_polygon(body, Color(0.05, 0.08, 0.13, 0.56))
+	var blue_wing := PackedVector2Array([
+		Vector2(x, y),
+		Vector2(cx - 21.0, y),
+		Vector2(cx - 17.0, y + h),
+		Vector2(x + 5.0, y + h),
+	])
+	draw_colored_polygon(blue_wing, Color(0.10, 0.36, 0.48, 0.24))
+	var red_wing := PackedVector2Array([
+		Vector2(cx + 21.0, y),
+		Vector2(x + w, y),
+		Vector2(x + w - 5.0, y + h),
+		Vector2(cx + 17.0, y + h),
+	])
+	draw_colored_polygon(red_wing, Color(0.55, 0.16, 0.16, 0.24))
+	# Subtle thin edge borders & diagonal separators
+	draw_line(Vector2(x + 5.0, y + h), Vector2(x + w - 5.0, y + h), Color(0.85, 0.92, 1.0, 0.22), 1.0)
+	draw_line(Vector2(cx - 21.0, y + 1.0), Vector2(cx - 17.0, y + h - 1.0), Color(0.85, 0.92, 1.0, 0.20), 1.0)
+	draw_line(Vector2(cx + 21.0, y + 1.0), Vector2(cx + 17.0, y + h - 1.0), Color(0.85, 0.92, 1.0, 0.20), 1.0)
+	# Kill counts & match timer
+	var ty: float = round(y + h * 0.5 - 3.5)
+	Art.text(self, str(int(game.team_kills[0])), Vector2(round(x + 15.0), ty), Color(0.32, 0.90, 1.0, 0.98), 1, 1, true)
+	Art.text(self, _fmt_time(game.time), Vector2(cx, ty), Color(0.94, 0.96, 0.98, 0.95), 1, 1, true)
+	Art.text(self, str(int(game.team_kills[1])), Vector2(round(x + w - 15.0), ty), Color(1.0, 0.48, 0.42, 0.98), 1, 1, true)
+	# Compact allied teammate portraits with thin HP bars directly to the left (MLBB-style)
+	var allies: Array = []
+	for hh in game.heroes:
+		if int(hh.team) == 0 and not hh.is_player:
+			allies.append(hh)
+	var ps: float = 15.0
+	var gap: float = 3.0
+	var tex := Art.tex("heroes")
+	for i in range(allies.size()):
+		var ah = allies[i]
+		var px: float = round(x - float(allies.size() - i) * (ps + gap) - 2.0)
+		var py: float = y
+		var box := Rect2(px, py, ps, ps)
+		draw_rect(box, Color(0.06, 0.09, 0.14, 0.72), true)
+		var hd: Dictionary = Data.HEROES[ah.kind]
+		# Crop upper head/shoulders of the 48x48 hero sprite into the tiny square frame
+		var src := Rect2(8.0, float(hd.row) * 48.0 + 2.0, 32.0, 32.0)
+		var mod := Color(1.0, 1.0, 1.0, 0.96) if ah.alive else Color(0.42, 0.45, 0.52, 0.85)
+		draw_texture_rect_region(tex, Rect2(px + 1.0, py + 1.0, ps - 2.0, ps - 2.0), src, mod)
+		draw_rect(box, Color(0.32, 0.82, 0.96, 0.55) if ah.alive else Color(0.45, 0.48, 0.55, 0.45), false, 1.0)
+		# Thin green HP bar right below the portrait
+		var bar_r := Rect2(px, py + ps + 1.0, ps, 2.0)
+		draw_rect(bar_r, Color(0.05, 0.07, 0.1, 0.85), true)
+		if ah.alive:
+			var frac: float = clampf(float(ah.hp) / maxf(1.0, float(ah.max_hp)), 0.0, 1.0)
+			draw_rect(Rect2(bar_r.position.x, bar_r.position.y, bar_r.size.x * frac, bar_r.size.y), Color(0.28, 0.88, 0.36, 0.95), true)
+		else:
+			var rt: String = str(int(ceil(float(ah.respawn_t))))
+			Art.text(self, rt, Vector2(round(px + ps * 0.5), round(py + 4.0)), Color(1.0, 0.85, 0.4, 0.95), 1, 1, true)
 
 
 # --- top-right: gold + KDA panel fused with the pause button ---------------

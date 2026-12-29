@@ -2116,9 +2116,6 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 		if src != null and src.get("cls", "") == "hero" and not _allied_minion_in_range(tgt, int(src.team), 0.0):
 			amount *= (1.0 - Data.BACKDOOR_SHIELD)
 		tgt.hp -= amount
-		if src != null and src.get("cls", "") == "hero":
-			tgt.aggro_target = src
-			tgt.aggro_t = 3.0
 		if tgt.hp <= 0.5:
 			tgt.hp = 0.0
 			_kill_entity(tgt, src)
@@ -2136,12 +2133,14 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 		tgt.hp -= amount
 		var dcol: Color = Data.GOLD if (src != null and src.get("is_player", false) and kind != "tower") else Data.WHITE
 		_add_damage_ftext(tgt, amount, dcol)
-		# hero attacking an enemy hero near an enemy tower pulls tower aggro
-		if src != null and src.cls == "hero":
+		# Hero attacking an opposing hero defending inside their tower immediately
+		# shifts that tower's target to the attacker (even while minions tank).
+		if src != null and src.cls == "hero" and int(src.team) != int(tgt.team):
 			for s in structures:
-				if s.alive and s.team == tgt.team and s.pos.distance_to(src.pos) <= float(s.range) + float(src.radius):
+				if s.alive and int(s.team) == int(tgt.team) and _in_struct_range(s, tgt) and _in_struct_range(s, src):
 					s.aggro_target = src
 					s.aggro_t = 3.0
+					s.target = src
 		if tgt.hp <= 0.0:
 			tgt.hp = 0.0
 			_kill_entity(tgt, src)

@@ -658,7 +658,7 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"hero_card": Rect2(4.0, 95.0, 126.0, 40.0),
 		"sp": Rect2(4.0, 139.0, 56.0, 16.0),
 		"auto": Rect2(64.0, 139.0, 66.0, 16.0),
-		"score": Rect2(round(w * 0.5 - 66.0), 4.0, 132.0, 30.0),
+		"score": Rect2(round(w * 0.5 - 46.0), 2.0, 92.0, 18.0),
 		"info": Rect2(w - 104.0, 4.0, 76.0, 30.0),
 		"pause": Rect2(w - 28.0, 4.0, 24.0, 30.0),
 		"joy": Vector2(88.0, h - 72.0),
