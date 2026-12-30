@@ -51,6 +51,7 @@ static func draw_world(ci: CanvasItem, g) -> void:
 	var bg := Art.tex("bg")
 	if bg != null:
 		ci.draw_texture(bg, Vector2.ZERO)
+	_draw_water_shimmer(ci, g)
 	_draw_ground_fx(ci, g)
 	_draw_entities(ci, g)
 	_draw_projectiles(ci, g)
@@ -221,6 +222,11 @@ static func _draw_entities(ci: CanvasItem, g) -> void:
 	for s in g.structures:
 		if s.alive:
 			list.append([s.pos.y + 2.0, 0, s])
+		else:
+			_draw_tower_rubble(ci, s)
+	for c in g.camps:
+		if c.alive:
+			list.append([c.pos.y, 3, c])
 	for h in g.heroes:
 		if h.alive:
 			list.append([h.pos.y, 1, h])
@@ -234,6 +240,8 @@ static func _draw_entities(ci: CanvasItem, g) -> void:
 			_draw_structure(ci, e)
 		elif item[1] == 1:
 			_draw_hero(ci, e, g)
+		elif item[1] == 3:
+			_draw_camp(ci, e, g)
 		else:
 			_draw_minion(ci, e)
 
@@ -254,6 +262,13 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	var concealed: bool = int(h.get("in_bush", -1)) >= 0 and float(h.get("bush_reveal_t", 0.0)) <= 0.0
 	var alpha: float = 0.58 if concealed else 1.0
 	_shadow(ci, h.pos, 13.5, 5.2, 0.34 * alpha)
+	if float(h.get("blue_buff_t", 0.0)) > 0.0:
+		_dashed_circle(ci, h.pos, 16.5, Color(0.32, 0.85, 1.0, 0.72 * alpha), 1.4, 8, 0.55, float(g.time) * 0.45)
+	if float(h.get("red_buff_t", 0.0)) > 0.0:
+		_dashed_circle(ci, h.pos, 18.5, Color(1.0, 0.48, 0.18, 0.78 * alpha), 1.5, 8, 0.55, -float(g.time) * 0.55)
+	if float(h.get("warden_buff_t", 0.0)) > 0.0:
+		var wc := Color(1.0, 0.88, 0.34, (0.65 + 0.25 * sin(float(g.time) * 6.0)) * alpha)
+		_draw_ring_px(ci, h.pos, 20.5, 1.8, wc, 20)
 	if h.is_player:
 		# soft gold foot ring so the player is easy to find in a mirrored scrum
 		var pc: Color = Data.GOLD
@@ -446,6 +461,17 @@ static func _draw_bars(ci: CanvasItem, g) -> void:
 			var gc: Color = Data.TEAM_LIGHT[s.team]
 			gc.a = 0.55 + 0.45 * tw
 			ci.draw_rect(Rect2(round(s.pos.x) - 1.0, round(by) - 4.0, 3.0, 2.0), gc, true)
+	# neutral camps & boss
+	for c in g.camps:
+		if not c.alive:
+			continue
+		var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+		var cw: float = 54.0 if bool(c.is_boss) else 30.0
+		var cby: float = round(c.pos.y - (44.0 if bool(c.is_boss) else 28.0))
+		var cr := Rect2(round(c.pos.x - cw * 0.5), cby, cw, 5.0 if bool(c.is_boss) else 3.5)
+		_bordered_bar(ci, cr, float(c.hp) / maxf(1.0, float(c.max_hp)), td.color, td.accent)
+		if bool(c.is_boss):
+			Art.text(ci, "ANCIENT WARDEN", Vector2(round(c.pos.x), cby - 9.0), td.accent, 1, 1, true)
 	# heroes
 	for h in g.heroes:
 		if not h.alive:
@@ -757,3 +783,70 @@ static func _draw_debug(ci: CanvasItem, g) -> void:
 	# camera view rect
 	var vp: Vector2 = g._vp()
 	ci.draw_rect(Rect2(g.cam_pos - vp * 0.5, vp), Color(1, 1, 1, 0.6), false, 1.0)
+
+
+static func _draw_water_shimmer(ci: CanvasItem, g) -> void:
+	var t: float = float(g.time)
+	# Subtle drifting highlights along the diagonal river
+	for i in range(14):
+		var s: float = fmod(120.0 + float(i) * 90.0 + t * 18.0, 1240.0) + 84.0
+		var k: float = sin(float(i) * 2.1) * 14.0
+		var p: Vector2 = Data.river_point(s, Data.river_k(s) + k)
+		var col := Color(0.75, 0.94, 1.0, 0.22 + 0.14 * sin(t * 2.6 + float(i)))
+		ci.draw_line(p + Vector2(-7.0, -7.0), p + Vector2(7.0, 7.0), col, 1.4)
+	# Gentle emerald pulse in the central boss arena
+	for bp in Data.BOSS_PITS:
+		var pulse: float = 0.5 + 0.5 * sin(t * 2.4)
+		_draw_ring_px(ci, bp, 42.0 + pulse * 5.0, 1.4, Color(0.32, 0.95, 0.65, 0.22 + 0.16 * pulse), 26)
+
+
+static func _draw_tower_rubble(ci: CanvasItem, s: Dictionary) -> void:
+	var p: Vector2 = s.pos
+	_ellipse(ci, p + Vector2(0.0, 2.0), 22.0, 11.0, Color(0.14, 0.16, 0.15, 0.72), 14)
+	_ellipse(ci, p, 17.0, 8.5, Color(0.28, 0.30, 0.32, 0.92), 12)
+	# Scattered broken stone blocks
+	for off in [Vector2(-10, -2), Vector2(7, -4), Vector2(-3, 4), Vector2(11, 3), Vector2(-12, 4)]:
+		ci.draw_rect(Rect2(round(p.x + off.x) - 3.0, round(p.y + off.y) - 2.0, 6.0, 4.0), Color(0.42, 0.45, 0.48, 0.95), true)
+		ci.draw_rect(Rect2(round(p.x + off.x) - 3.0, round(p.y + off.y) - 2.0, 6.0, 1.5), Color(0.62, 0.66, 0.70, 0.85), true)
+
+
+static func _draw_camp(ci: CanvasItem, c: Dictionary, g) -> void:
+	var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+	var t: float = float(c.anim_t)
+	var bob: float = sin(t * 3.4) * (2.5 if bool(c.is_boss) else 1.8)
+	var p: Vector2 = c.pos
+	var r: float = float(c.radius)
+	var col: Color = td.color
+	var acc: Color = td.accent
+	if float(c.hit_flash_t) > 0.0:
+		col = Color(1.0, 1.0, 1.0)
+		acc = Color(1.0, 1.0, 1.0)
+	_shadow(ci, p + Vector2(0.0, 2.0), r * 1.15, r * 0.48, 0.40)
+	var body_c := p + Vector2(0.0, -r * 0.85 + bob)
+	if bool(c.is_boss):
+		# Ancient Warden: armored emerald-gold colossus with floating rune crown
+		_dashed_circle(ci, p, r + 6.0, Color(acc.r, acc.g, acc.b, 0.45), 1.5, 10, 0.5, t * 0.35)
+		_ellipse(ci, body_c, r * 0.95, r * 0.92, col.darkened(0.48), 16)
+		_ellipse(ci, body_c + Vector2(0.0, -1.5), r * 0.80, r * 0.76, col, 14)
+		# Shoulder pauldrons
+		_ellipse(ci, body_c + Vector2(-r * 0.78, -2.0), 7.5, 6.0, col.darkened(0.22), 10)
+		_ellipse(ci, body_c + Vector2(r * 0.78, -2.0), 7.5, 6.0, col.darkened(0.22), 10)
+		# Glowing rune chest core + eyes
+		var dia := PackedVector2Array([body_c + Vector2(0, -6), body_c + Vector2(5, 0), body_c + Vector2(0, 6), body_c + Vector2(-5, 0)])
+		ci.draw_colored_polygon(dia, acc)
+		ci.draw_rect(Rect2(round(body_c.x - 6.0), round(body_c.y - 11.0), 4.0, 3.0), acc, true)
+		ci.draw_rect(Rect2(round(body_c.x + 2.0), round(body_c.y - 11.0), 4.0, 3.0), acc, true)
+		# Floating golden crown crystal
+		var cr_y: float = body_c.y - r - 6.0 + sin(t * 5.0) * 2.0
+		var crown := PackedVector2Array([Vector2(body_c.x, cr_y - 5.0), Vector2(body_c.x + 5.0, cr_y), Vector2(body_c.x, cr_y + 4.0), Vector2(body_c.x - 5.0, cr_y)])
+		ci.draw_colored_polygon(crown, acc)
+	else:
+		# Azure Golem / Ember Drake guardian
+		_ellipse(ci, body_c, r * 0.92, r * 0.86, col.darkened(0.45), 14)
+		_ellipse(ci, body_c + Vector2(0.0, -1.0), r * 0.76, r * 0.70, col, 12)
+		# Horns / crystal shards
+		ci.draw_colored_polygon(PackedVector2Array([body_c + Vector2(-8, -6), body_c + Vector2(-12, -13), body_c + Vector2(-3, -9)]), acc)
+		ci.draw_colored_polygon(PackedVector2Array([body_c + Vector2(8, -6), body_c + Vector2(12, -13), body_c + Vector2(3, -9)]), acc)
+		# Glowing eyes
+		ci.draw_rect(Rect2(round(body_c.x - 5.0), round(body_c.y - 3.0), 3.0, 3.0), acc, true)
+		ci.draw_rect(Rect2(round(body_c.x + 2.0), round(body_c.y - 3.0), 3.0, 3.0), acc, true)

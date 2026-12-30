@@ -107,7 +107,7 @@ static func river_point(s: float, k: float) -> Vector2:
 
 
 static func _river_k_base(s: float) -> float:
-	var sc: float = clampf(s, 0.0, 1104.0)
+	var sc: float = clampf(s, 0.0, 704.0)
 	var tbl: Array = RIVER_K_TABLE
 	for i in range(tbl.size() - 1):
 		var a: Array = tbl[i]
@@ -123,7 +123,7 @@ static func _river_k_base(s: float) -> float:
 ## River centreline k-offset at diagonal position s (odd-symmetric around the map centre).
 static func river_k(s: float) -> float:
 	var sc: float = clampf(s, 0.0, 1408.0)
-	if sc > 1104.0:
+	if sc > 704.0:
 		return -_river_k_base(1408.0 - sc)
 	return _river_k_base(sc)
 
@@ -164,12 +164,12 @@ static func on_bridge(p: Vector2, r: float = 0.0) -> bool:
 # Each entry is [a, b, half_thickness]. Heroes and minions collide with these while
 # walking; dash skills may leap over thin walls onto a walkable landing point.
 const JUNGLE_WALLS := [
-	[Vector2(375.0, 555.0), Vector2(445.0, 595.0), 8.0],
-	[Vector2(1033.0, 853.0), Vector2(963.0, 813.0), 8.0],
-	[Vector2(520.0, 825.0), Vector2(595.0, 855.0), 8.0],
-	[Vector2(888.0, 583.0), Vector2(813.0, 553.0), 8.0],
-	[Vector2(740.0, 960.0), Vector2(820.0, 940.0), 8.0],
-	[Vector2(668.0, 448.0), Vector2(588.0, 468.0), 8.0],
+	[Vector2(375.0, 555.0), Vector2(445.0, 595.0), 12.5],
+	[Vector2(1033.0, 853.0), Vector2(963.0, 813.0), 12.5],
+	[Vector2(520.0, 825.0), Vector2(595.0, 855.0), 12.5],
+	[Vector2(888.0, 583.0), Vector2(813.0, 553.0), 12.5],
+	[Vector2(740.0, 960.0), Vector2(820.0, 940.0), 12.5],
+	[Vector2(668.0, 448.0), Vector2(588.0, 468.0), 12.5],
 ]
 
 const BUSHES := [
@@ -587,6 +587,7 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"score": Rect2(round(w * 0.5 - 46.0), 2.0, 92.0, 18.0),
 		"info": Rect2(w - 104.0, 4.0, 76.0, 30.0),
 		"pause": Rect2(w - 28.0, 4.0, 24.0, 30.0),
+		"quick_buy": Rect2(w - 104.0, 38.0, 100.0, 22.0),
 		"joy": Vector2(88.0, h - 72.0),
 		"joy_r": 40.0,
 		"joy_knob": 18.0,
@@ -610,3 +611,110 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"restart": Rect2(w * 0.5 - 58.0, h * 0.5 + 34.0, 116.0, 24.0),
 		"again": Rect2(w * 0.5 - 64.0, h * 0.67, 128.0, 28.0),
 	}
+
+
+# ===========================================================================
+# Quick-buy item shop (4 slots per hero, MLBB-style recommended build path)
+# ===========================================================================
+const MAX_ITEMS := 4
+
+const ITEMS := {
+	"boots": {
+		"name": "SWIFT BOOTS", "short": "BOOTS", "cost": 240,
+		"color": Color(0.35, 0.78, 1.0), "stat": "+16 SPD  +10% AS",
+		"spd": 16.0, "as": 0.10, "atk": 0.0, "hp": 0.0, "skill": 0.0, "cdr": 0.0, "lifesteal": 0.0, "armor": 0.0,
+	},
+	"sunblade": {
+		"name": "SUNBLADE", "short": "BLADE", "cost": 420,
+		"color": Color(1.0, 0.68, 0.24), "stat": "+18 ATK  +12% LS",
+		"spd": 0.0, "as": 0.0, "atk": 18.0, "hp": 0.0, "skill": 0.0, "cdr": 0.0, "lifesteal": 0.12, "armor": 0.0,
+	},
+	"frostmail": {
+		"name": "FROST MAIL", "short": "MAIL", "cost": 450,
+		"color": Color(0.42, 0.85, 0.96), "stat": "+220 HP  +14% ARM",
+		"spd": 0.0, "as": 0.0, "atk": 0.0, "hp": 220.0, "skill": 0.0, "cdr": 0.0, "lifesteal": 0.0, "armor": 0.14,
+	},
+	"tome": {
+		"name": "ARCANE TOME", "short": "TOME", "cost": 460,
+		"color": Color(0.76, 0.45, 1.0), "stat": "+22% SKL +15% CDR",
+		"spd": 0.0, "as": 0.0, "atk": 0.0, "hp": 0.0, "skill": 0.22, "cdr": 0.15, "lifesteal": 0.0, "armor": 0.0,
+	},
+	"stormfang": {
+		"name": "STORMFANG", "short": "FANG", "cost": 620,
+		"color": Color(1.0, 0.90, 0.35), "stat": "+28 ATK  +22% AS",
+		"spd": 6.0, "as": 0.22, "atk": 28.0, "hp": 0.0, "skill": 0.0, "cdr": 0.0, "lifesteal": 0.0, "armor": 0.0,
+	},
+	"crown": {
+		"name": "EMERALD CROWN", "short": "CROWN", "cost": 780,
+		"color": Color(0.28, 0.95, 0.56), "stat": "+280 HP  +24% ALL",
+		"spd": 0.0, "as": 0.0, "atk": 18.0, "hp": 280.0, "skill": 0.24, "cdr": 0.10, "lifesteal": 0.0, "armor": 0.08,
+	},
+}
+
+const HERO_BUILDS := {
+	"bramble": ["boots", "frostmail", "sunblade", "crown"],
+	"ember": ["boots", "tome", "sunblade", "crown"],
+	"tide": ["boots", "tome", "frostmail", "crown"],
+	"valen": ["boots", "sunblade", "stormfang", "crown"],
+}
+
+
+static func hero_item_bonuses(items: Array) -> Dictionary:
+	var b := {"spd": 0.0, "as": 0.0, "atk": 0.0, "hp": 0.0, "skill": 0.0, "cdr": 0.0, "lifesteal": 0.0, "armor": 0.0}
+	for id in items:
+		if not ITEMS.has(id):
+			continue
+		var it: Dictionary = ITEMS[id]
+		b.spd += float(it.spd)
+		b.as += float(it.as)
+		b.atk += float(it.atk)
+		b.hp += float(it.hp)
+		b.skill += float(it.skill)
+		b.cdr += float(it.cdr)
+		b.lifesteal += float(it.lifesteal)
+		b.armor += float(it.armor)
+	b.cdr = minf(0.40, float(b.cdr))
+	b.armor = minf(0.40, float(b.armor))
+	return b
+
+
+static func next_build_item(kind: String, owned: Array) -> String:
+	if owned.size() >= MAX_ITEMS:
+		return ""
+	var build: Array = HERO_BUILDS.get(kind, HERO_BUILDS["bramble"])
+	for id in build:
+		if not owned.has(id):
+			return str(id)
+	return ""
+
+
+# ===========================================================================
+# Neutral jungle guardians & central Ancient Warden boss
+# ===========================================================================
+const NEUTRAL_TEAM := 2
+const CAMP_FIRST_SPAWN := 12.0
+const CAMP_RESPAWN_TIME := 45.0
+const BOSS_FIRST_SPAWN := 40.0
+const BOSS_RESPAWN_TIME := 75.0
+const CAMP_LEASH_RANGE := 155.0
+
+const JUNGLE_TYPES := {
+	"blue": {
+		"name": "AZURE GOLEM", "hp": 540.0, "hp_min": 55.0, "dmg": 28.0, "dmg_min": 3.5,
+		"reach": 28.0, "rate": 1.15, "speed": 58.0, "radius": 13.0,
+		"gold": 85, "xp": 115.0, "buff": "blue", "buff_dur": 35.0,
+		"color": Color(0.28, 0.72, 1.0), "accent": Color(0.68, 0.94, 1.0),
+	},
+	"red": {
+		"name": "EMBER DRAKE", "hp": 520.0, "hp_min": 55.0, "dmg": 34.0, "dmg_min": 4.0,
+		"reach": 32.0, "rate": 1.05, "speed": 62.0, "radius": 13.0,
+		"gold": 85, "xp": 115.0, "buff": "red", "buff_dur": 35.0,
+		"color": Color(1.0, 0.44, 0.18), "accent": Color(1.0, 0.86, 0.36),
+	},
+	"boss": {
+		"name": "ANCIENT WARDEN", "hp": 1450.0, "hp_min": 140.0, "dmg": 54.0, "dmg_min": 6.5,
+		"reach": 42.0, "rate": 1.25, "speed": 54.0, "radius": 20.0,
+		"gold": 180, "xp": 220.0, "buff": "warden", "buff_dur": 45.0,
+		"color": Color(0.22, 0.88, 0.56), "accent": Color(1.0, 0.88, 0.34),
+	},
+}

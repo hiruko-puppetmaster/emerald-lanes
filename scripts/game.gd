@@ -5,6 +5,7 @@ const Data = preload("res://scripts/data.gd")
 const Art = preload("res://scripts/art.gd")
 const Hud = preload("res://scripts/hud.gd")
 const Render = preload("res://scripts/render.gd")
+const Sfx = preload("res://scripts/sfx.gd")
 const CRT_SHADER = preload("res://shaders/crt.gdshader")
 
 enum State { MENU, PLAYING, PAUSED, ENDED }
@@ -38,6 +39,7 @@ var next_id := 1
 
 var heroes: Array = []
 var minions: Array = []
+var camps: Array = []
 var structures: Array = []
 var projectiles: Array = []
 var zones: Array = []
@@ -69,6 +71,7 @@ var crt_rect: ColorRect = null
 var crt_mat: ShaderMaterial = null
 var hud_layer: CanvasLayer = null
 var hud: Control = null
+var sfx: Node = null
 
 # camera
 var cam_pos := Vector2(176.0, 180.0)
@@ -100,6 +103,7 @@ var atk_msg_cd := 0.0
 var atk_range_t := 0.0
 var pref_flash := 0.0
 var cancel_flash := 0.0
+var quick_buy_flash := 0.0
 var mouse_pos := Vector2.ZERO
 var mouse_active := false
 
@@ -149,6 +153,9 @@ func _ready() -> void:
 	hud_layer.add_child(hud)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.position = Vector2.ZERO
+	sfx = Sfx.new()
+	sfx.name = "Sfx"
+	add_child(sfx)
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_on_viewport_resized()
 	_reset_match()
@@ -252,6 +259,7 @@ func _reset_match() -> void:
 	next_id = 1
 	heroes.clear()
 	minions.clear()
+	camps.clear()
 	structures.clear()
 	projectiles.clear()
 	zones.clear()
@@ -275,6 +283,7 @@ func _reset_match() -> void:
 	atk_range_t = 0.0
 	pref_flash = 0.0
 	cancel_flash = 0.0
+	quick_buy_flash = 0.0
 	auto_flash = 0.0
 	for i in range(3):
 		skill_flash[i] = 0.0
@@ -319,6 +328,7 @@ func _reset_match() -> void:
 		var hr = _make_hero(red_roster[i], Data.RED, Data.HERO_SPAWNS[Data.RED][i], false)
 		hr.lane = hero_lanes[i]
 		heroes.append(hr)
+	_init_camps()
 	_update_vulnerability()
 	cam_pos = _camera_target()
 
@@ -339,6 +349,8 @@ func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dicti
 		"ai_state": "lane", "ai_skill_wait": 0.0, "retreat_at": retreat_at, "engage": float(hd.bot.engage),
 		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
 		"lane": Data.LANE_MID, "atk_target": null, "atk_target_t": -99.0, "in_bush": -1, "bush_reveal_t": 0.0, "stun_t": 0.0, "mark_t": 0.0, "mark_by": -1,
+		"items": [], "blue_buff_t": 0.0, "red_buff_t": 0.0, "warden_buff_t": 0.0,
+		"kill_streak": 0, "multi_kill": 0, "multi_kill_t": 0.0, "burn_t": 0.0, "burn_src": null,
 	}
 	# Bots (and the debug-autoplay player) start with their level-1 point spent;
 	# a manual player keeps the point so the "+" badges are the first lesson.
@@ -419,6 +431,8 @@ func _process(delta: float) -> void:
 		pref_flash = maxf(0.0, pref_flash - dt)
 	if cancel_flash > 0.0:
 		cancel_flash = maxf(0.0, cancel_flash - dt)
+	if quick_buy_flash > 0.0:
+		quick_buy_flash = maxf(0.0, quick_buy_flash - dt)
 	if atk_msg_cd > 0.0:
 		atk_msg_cd = maxf(0.0, atk_msg_cd - dt)
 	queue_redraw()
@@ -450,6 +464,7 @@ func _update_match(dt: float) -> void:
 	_update_heroes(dt)
 	_update_bush_visibility()
 	_update_minions(dt)
+	_update_camps(dt)
 	_update_zones(dt)
 	_update_projectiles(dt)
 	_resolve_overlaps()
@@ -552,6 +567,9 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 			if (l.pause as Rect2).grow(4.0).has_point(pos):
 				_set_paused(true)
 				return
+			if player != null and player.alive and not debug_autoplay and (l.quick_buy as Rect2).grow(3.0).has_point(pos):
+				if _buy_next_item(player):
+					return
 			if aim_skill >= 0:
 				if idx != aim_touch:
 					# A second finger cancels the aim; tapping the sword cancels and attacks.
@@ -1362,6 +1380,18 @@ func _update_heroes(dt: float) -> void:
 			h.mark_t = maxf(0.0, float(h.mark_t) - dt)
 			if h.mark_t <= 0.0:
 				h.mark_by = -1
+		if float(h.get("blue_buff_t", 0.0)) > 0.0:
+			h.blue_buff_t = maxf(0.0, float(h.blue_buff_t) - dt)
+		if float(h.get("red_buff_t", 0.0)) > 0.0:
+			h.red_buff_t = maxf(0.0, float(h.red_buff_t) - dt)
+		if float(h.get("warden_buff_t", 0.0)) > 0.0:
+			h.warden_buff_t = maxf(0.0, float(h.warden_buff_t) - dt)
+		if float(h.get("multi_kill_t", 0.0)) > 0.0:
+			h.multi_kill_t = maxf(0.0, float(h.multi_kill_t) - dt)
+			if h.multi_kill_t <= 0.0:
+				h.multi_kill = 0
+		if not (h.is_player and not debug_autoplay):
+			_buy_next_item(h)
 		# Bots and the debug-autoplay player spend banked skill points at once;
 		# a manual player keeps them for the "+" badges (or AUTO).
 		if int(h.skill_points) > 0 and _should_auto_level(h):
@@ -1385,7 +1415,9 @@ func _update_heroes(dt: float) -> void:
 			mv = mv.normalized()
 		h.moving = mv.length() > 0.12
 		if h.moving:
-			var spd: float = float(Data.HEROES[h.kind].speed) * (1.0 - float(h.slow_amt))
+			var ib: Dictionary = Data.hero_item_bonuses(h.items)
+			var wmult: float = 1.15 if float(h.get("warden_buff_t", 0.0)) > 0.0 else 1.0
+			var spd: float = (float(Data.HEROES[h.kind].speed) + float(ib.spd)) * wmult * (1.0 - float(h.slow_amt))
 			_move_entity(h, mv * spd * dt)
 			var aiming_here: bool = h.is_player and not debug_autoplay and aim_skill >= 0
 			if not aiming_here:
@@ -1403,6 +1435,11 @@ func _update_heroes(dt: float) -> void:
 			h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.14 * dt)
 		elif time - float(h.last_combat_t) > 4.0:
 			h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.012 * dt)
+		if float(h.get("blue_buff_t", 0.0)) > 0.0:
+			h.hp = minf(float(h.max_hp), float(h.hp) + 6.5 * dt)
+		if float(h.get("burn_t", 0.0)) > 0.0:
+			h.burn_t = maxf(0.0, float(h.burn_t) - dt)
+			_deal_damage(h.get("burn_src", null), h, 14.0 * dt, "burn", false)
 
 
 func _player_control(h, dt: float) -> void:
@@ -1645,7 +1682,7 @@ func _aim_offset(tgt) -> Vector2:
 
 
 func _line_hit(p) -> bool:
-	for lst in [heroes, minions]:
+	for lst in [heroes, minions, camps]:
 		for e in lst:
 			if e.team == p.team or not e.alive or p.hit.has(e.id):
 				continue
@@ -1712,7 +1749,7 @@ func _update_zones(dt: float) -> void:
 		z.t += dt
 		if z.t >= z.delay:
 			z.done = true
-			for lst in [heroes, minions]:
+			for lst in [heroes, minions, camps]:
 				for e in lst:
 					if e.team == z.team or not e.alive:
 						continue
@@ -1885,7 +1922,8 @@ func _hero_try_attack(h) -> void:
 
 
 func _perform_basic_attack(h, tgt, reach: float) -> void:
-	h.atk_cd = float(Data.HEROES[h.kind].rate)
+	var ib: Dictionary = Data.hero_item_bonuses(h.items)
+	h.atk_cd = float(Data.HEROES[h.kind].rate) / (1.0 + float(ib.as))
 	h.attack_anim_t = 0.18
 	# Track who this hero is attacking so minions can bodyguard allied heroes.
 	h.atk_target = tgt
@@ -1899,17 +1937,28 @@ func _perform_basic_attack(h, tgt, reach: float) -> void:
 			h.face_sign = 1
 		elif dv.x < -0.1:
 			h.face_sign = -1
-	var dmg: float = Data.hero_atk(h.kind, int(h.level))
+	var dmg: float = Data.hero_atk(h.kind, int(h.level)) + float(ib.atk)
+	if float(h.get("red_buff_t", 0.0)) > 0.0:
+		dmg *= 1.22
+	if float(h.get("warden_buff_t", 0.0)) > 0.0:
+		dmg *= 1.25
 	var proj_kind: String = Data.HEROES[h.kind].proj
 	if proj_kind == "":
 		# melee swipe
 		_deal_damage(h, tgt, dmg, "basic", true)
+		if h.is_player and sfx != null:
+			sfx.play("hit_melee", -9.0, randf_range(0.94, 1.08))
+		if float(h.get("red_buff_t", 0.0)) > 0.0 and tgt.cls == "hero" and tgt.alive:
+			tgt.burn_t = 3.0
+			tgt.burn_src = h
 		if h.kind == "valen" and not tgt.get("is_struct", false):
 			_apply_abyss_mark(h, tgt)
 		_add_fx({"type": "slash", "pos": h.pos + Vector2(0.0, -7.0), "dir": h.facing, "color": Color(1.0, 0.85, 0.55), "t": 0.0, "dur": 0.18, "range": reach + 8.0, "arc": 100.0})
 		_add_fx({"type": "hit", "pos": tgt.pos + Vector2(0.0, -8.0), "color": Color(1.0, 0.92, 0.7), "t": 0.0, "dur": 0.12, "size": 0.9})
 	else:
 		var muzzle: Vector2 = h.pos + Vector2(0.0, -8.0) + h.facing * 6.0
+		if h.is_player and sfx != null:
+			sfx.play("hit_ranged", -10.0, randf_range(0.95, 1.08))
 		projectiles.append({
 			"id": _next_id(), "team": h.team, "src": h, "target": tgt, "pos": muzzle, "dir": h.facing,
 			"speed": 360.0 if proj_kind == "arrow" else 300.0, "dmg": dmg, "kind": proj_kind, "homing": true, "life": 2.5,
@@ -1974,7 +2023,18 @@ func _pick_player_attack_target(h, reach: float, pref: int):
 		if ds2 <= max_d and ds2 < mbd:
 			mb = s
 			mbd = ds2
-	return mb
+	if mb != null:
+		return mb
+	var cb = null
+	var cbd: float = 1e9
+	for c in camps:
+		if not c.alive:
+			continue
+		var dc: float = c.pos.distance_to(h.pos) - float(c.radius)
+		if dc <= max_d and dc < cbd:
+			cb = c
+			cbd = dc
+	return cb
 
 
 func _toggle_attack_pref(pref: int) -> void:
@@ -2113,14 +2173,22 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 			return
 		# Anti-backdoor shield: incoming hero damage is cut by 60% while no
 		# enemy minion is inside the structure's range.
-		if src != null and src.get("cls", "") == "hero" and not _allied_minion_in_range(tgt, int(src.team), 0.0):
-			amount *= (1.0 - Data.BACKDOOR_SHIELD)
+		if src != null and src.get("cls", "") == "hero":
+			if float(src.get("warden_buff_t", 0.0)) > 0.0:
+				amount *= 1.25
+			if not _allied_minion_in_range(tgt, int(src.team), 0.0):
+				amount *= (1.0 - Data.BACKDOOR_SHIELD)
+			if src.is_player and sfx != null:
+				sfx.play("tower_hit", -10.0, randf_range(0.92, 1.05))
 		tgt.hp -= amount
 		if tgt.hp <= 0.5:
 			tgt.hp = 0.0
 			_kill_entity(tgt, src)
 		return
 	if tgt.cls == "hero":
+		var tib: Dictionary = Data.hero_item_bonuses(tgt.items)
+		if float(tib.armor) > 0.0 and kind != "burn":
+			amount *= (1.0 - float(tib.armor))
 		if tgt.shield > 0.0:
 			var absorb: float = minf(float(tgt.shield), amount)
 			tgt.shield -= absorb
@@ -2131,8 +2199,16 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 		if amount <= 0.0:
 			return
 		tgt.hp -= amount
-		var dcol: Color = Data.GOLD if (src != null and src.get("is_player", false) and kind != "tower") else Data.WHITE
-		_add_damage_ftext(tgt, amount, dcol)
+		if is_basic and src != null and src.get("cls", "") == "hero" and src.alive:
+			var sib: Dictionary = Data.hero_item_bonuses(src.items)
+			if float(sib.lifesteal) > 0.0:
+				src.hp = minf(float(src.max_hp), float(src.hp) + amount * float(sib.lifesteal))
+			if float(src.get("red_buff_t", 0.0)) > 0.0:
+				tgt.burn_t = 3.0
+				tgt.burn_src = src
+		if kind != "burn":
+			var dcol: Color = Data.GOLD if (src != null and src.get("is_player", false) and kind != "tower") else Data.WHITE
+			_add_damage_ftext(tgt, amount, dcol)
 		# Hero attacking an opposing hero defending inside their tower immediately
 		# shifts that tower's target to the attacker (even while minions tank).
 		if src != null and src.cls == "hero" and int(src.team) != int(tgt.team):
@@ -2145,9 +2221,28 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 			tgt.hp = 0.0
 			_kill_entity(tgt, src)
 		return
+	if tgt.cls == "camp":
+		tgt.hp -= amount
+		tgt.hit_flash_t = 0.12
+		if src != null and src.get("cls", "") == "hero" and src.alive:
+			tgt.target = src
+			if is_basic:
+				var cib: Dictionary = Data.hero_item_bonuses(src.items)
+				if float(cib.lifesteal) > 0.0:
+					src.hp = minf(float(src.max_hp), float(src.hp) + amount * float(cib.lifesteal))
+			if src.is_player:
+				_add_damage_ftext(tgt, amount, Data.GOLD)
+		if tgt.hp <= 0.0:
+			tgt.hp = 0.0
+			_kill_camp(tgt, src)
+		return
 	# minions
 	tgt.hp -= amount
 	tgt.hit_flash_t = 0.1
+	if is_basic and src != null and src.get("cls", "") == "hero" and src.alive:
+		var mib: Dictionary = Data.hero_item_bonuses(src.items)
+		if float(mib.lifesteal) > 0.0:
+			src.hp = minf(float(src.max_hp), float(src.hp) + amount * float(mib.lifesteal))
 	if tgt.hp <= 0.0:
 		tgt.hp = 0.0
 		_kill_entity(tgt, src)
@@ -2160,6 +2255,10 @@ func _kill_entity(victim, killer) -> void:
 	if victim.has("hp"):
 		victim.hp = maxf(0.0, float(victim.hp))
 	if victim.cls == "hero":
+		var prev_streak: int = int(victim.get("kill_streak", 0))
+		victim.kill_streak = 0
+		victim.multi_kill = 0
+		victim.burn_t = 0.0
 		victim.deaths += 1
 		victim.respawn_t = Data.respawn_time(int(victim.level))
 		victim.shield = 0.0
@@ -2178,8 +2277,28 @@ func _kill_entity(victim, killer) -> void:
 			credit = victim.last_attacker if (victim.last_attacker != null and victim.last_attacker.get("cls", "") == "hero" and victim.last_attacker.team != victim.team) else null
 		if credit != null:
 			credit.kills += 1
-			var bounty: int = 110 + 25 * int(victim.level)
+			credit.kill_streak = int(credit.get("kill_streak", 0)) + 1
+			credit.multi_kill = int(credit.get("multi_kill", 0)) + 1 if float(credit.get("multi_kill_t", 0.0)) > 0.0 else 1
+			credit.multi_kill_t = 8.0
+			var shut_bonus: int = 80 if prev_streak >= 3 else 0
+			var bounty: int = 110 + 25 * int(victim.level) + shut_bonus
 			credit.gold += bounty
+			if shut_bonus > 0:
+				_add_message("SHUTDOWN! +%dG" % shut_bonus, Data.GOLD, 2.4)
+			if int(credit.multi_kill) == 2:
+				_add_message("DOUBLE KILL!", Data.GOLD, 2.5)
+				if sfx != null:
+					sfx.play("multi_kill", -6.0)
+			elif int(credit.multi_kill) >= 3:
+				_add_message("TRIPLE KILL!", Color(1.0, 0.42, 0.25), 3.0)
+				if sfx != null:
+					sfx.play("multi_kill", -5.0, 1.12)
+			elif credit.is_player and sfx != null:
+				sfx.play("kill", -7.0)
+			if int(credit.kill_streak) == 3:
+				_add_message("%s IS ON A KILLING SPREE!" % credit.name, Data.GOLD, 2.4)
+			elif int(credit.kill_streak) >= 5:
+				_add_message("%s IS UNSTOPPABLE!" % credit.name, Color(1.0, 0.55, 0.2), 2.6)
 			_add_ftext(credit.pos + Vector2(0.0, -34.0), "+%d" % bounty, Data.GOLD, 1.0, 1)
 			_add_xp(credit, 70.0 + 32.0 * float(victim.level))
 			for a in heroes:
@@ -2257,6 +2376,8 @@ func _structure_died(s, killer) -> void:
 		for a in heroes:
 			if a.team == killer.team and a.alive:
 				_add_xp(a, 90.0)
+	if sfx != null:
+		sfx.play("tower_fall", -6.0)
 	if s.cls == "tower":
 		var lane_txt: String = ""
 		if int(s.lane) >= 0:
@@ -2271,6 +2392,8 @@ func _structure_died(s, killer) -> void:
 			var p_team: int = int(player.team) if player != null else Data.BLUE
 			var p_won: bool = winner == p_team
 			_add_message("VICTORY - RED CORE DESTROYED" if p_won else "DEFEAT - BLUE CORE DESTROYED", Data.GOLD if p_won else Data.DANGER, 4.0)
+			if sfx != null:
+				sfx.play("victory" if p_won else "defeat", -5.0)
 
 
 # ===========================================================================
@@ -2385,12 +2508,14 @@ func _add_xp(h, amount: float) -> void:
 		h.xp -= Data.xp_needed(int(h.level))
 		h.level += 1
 		h.skill_points = int(h.skill_points) + 1
-		var new_max: float = Data.hero_max_hp(h.kind, int(h.level))
+		var new_max: float = Data.hero_max_hp(h.kind, int(h.level)) + float(Data.hero_item_bonuses(h.items).hp)
 		if h.alive:
 			h.hp = minf(new_max, float(h.hp) + (new_max - float(h.max_hp)))
 		h.max_hp = new_max
 		_add_fx({"type": "ring", "pos": h.pos, "color": Data.GOLD, "t": 0.0, "dur": 0.55, "r0": 6.0, "r1": 32.0, "w": 2.0})
 		_add_ftext(h.pos + Vector2(0.0, -50.0), "LEVEL UP", Data.GOLD, 1.2, 1)
+		if h.is_player and sfx != null:
+			sfx.play("level_up", -7.0)
 		if _should_auto_level(h):
 			_auto_level_hero(h)
 	if int(h.level) >= Data.MAX_LEVEL:
@@ -2398,7 +2523,12 @@ func _add_xp(h, amount: float) -> void:
 
 
 func _skill_dmg(h, k: int, sk: Dictionary) -> float:
-	return Data.skill_rank_value(sk, "dmg", int(h.ranks[k]))
+	var base: float = Data.skill_rank_value(sk, "dmg", int(h.ranks[k]))
+	var ib: Dictionary = Data.hero_item_bonuses(h.items)
+	var mult: float = 1.0 + float(ib.skill)
+	if float(h.get("warden_buff_t", 0.0)) > 0.0:
+		mult *= 1.25
+	return base * mult
 
 
 func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
@@ -2417,8 +2547,11 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		h.face_sign = 1
 	elif dir.x < -0.1:
 		h.face_sign = -1
-	h.cd[k] = float(sk.cd)
+	var cdr: float = float(Data.hero_item_bonuses(h.items).cdr) + (0.25 if float(h.get("blue_buff_t", 0.0)) > 0.0 else 0.0)
+	h.cd[k] = maxf(1.2, float(sk.cd) * (1.0 - minf(0.55, cdr)))
 	h.cast_anim_t = 0.28
+	if h.is_player and sfx != null:
+		sfx.play("ult" if k == 2 else "skill", -7.0 if k == 2 else -8.5)
 	if int(h.get("in_bush", -1)) >= 0:
 		h.bush_reveal_t = 1.5
 	var stype: String = sk.type
@@ -2438,9 +2571,9 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 	elif stype == "slash":
 		var reach: float = float(sk.range) + float(h.radius)
 		var arc: float = deg_to_rad(float(sk.arc))
-		for lst in [heroes, minions]:
+		for lst in [heroes, minions, camps]:
 			for e in lst:
-				if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
+				if e.team == h.team or not e.alive or (e.cls == "hero" and not is_hero_visible_to(e, int(h.team))):
 					continue
 				var dv: Vector2 = e.pos - h.pos
 				var d: float = dv.length()
@@ -2484,9 +2617,9 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 		var seg: Vector2 = end_p - from_p
 		var seg_len: float = seg.length()
 		var dash_reset := false
-		for lst in [heroes, minions]:
+		for lst in [heroes, minions, camps]:
 			for e in lst:
-				if e.team == h.team or not e.alive or not is_hero_visible_to(e, int(h.team)):
+				if e.team == h.team or not e.alive or (e.cls == "hero" and not is_hero_visible_to(e, int(h.team))):
 					continue
 				var t: float = 0.0
 				if seg_len > 0.5:
@@ -2557,7 +2690,7 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 # ===========================================================================
 ## Team lane waypoint route (blue base -> red base for either team's own route).
 func _route_for(team: int, lane: int) -> Array:
-	var ln: int = clampi(lane, 0, 2)
+	var ln: int = clampi(lane, 0, Data.LANE_COUNT - 1)
 	if int(team) == Data.BLUE:
 		return routes_blue[ln] if ln < routes_blue.size() else []
 	return routes_red[ln] if ln < routes_red.size() else []
@@ -3080,3 +3213,164 @@ func _bot_control(h, dt: float) -> void:
 # ===========================================================================
 func _draw() -> void:
 	Render.draw_world(self, self)
+
+
+# ===========================================================================
+# Quick-buy item shop & neutral jungle / boss objectives
+# ===========================================================================
+func _buy_next_item(h) -> bool:
+	if h == null or not h.alive:
+		return false
+	var id: String = Data.next_build_item(h.kind, h.items)
+	if id == "" or not Data.ITEMS.has(id):
+		return false
+	var it: Dictionary = Data.ITEMS[id]
+	var cost: int = int(it.cost)
+	if int(h.gold) < cost:
+		return false
+	h.gold = int(h.gold) - cost
+	h.items.append(id)
+	var hp_add: float = float(it.hp)
+	if hp_add > 0.0:
+		h.max_hp = float(h.max_hp) + hp_add
+		h.hp = minf(float(h.max_hp), float(h.hp) + hp_add)
+	if h.is_player:
+		quick_buy_flash = 0.35
+		_add_ftext(h.pos + Vector2(0.0, -44.0), "+%s!" % str(it.short), it.color, 1.15, 1)
+		_add_fx({"type": "ring", "pos": h.pos, "color": it.color, "t": 0.0, "dur": 0.45, "r0": 6.0, "r1": 30.0, "w": 2.0})
+		if sfx != null:
+			sfx.play("buy", -7.0)
+	return true
+
+
+func _init_camps() -> void:
+	camps.clear()
+	for i in range(Data.CAMP_SITES.size()):
+		var kind: String = str(Data.CAMP_COLORS[i % Data.CAMP_COLORS.size()])
+		var home: Vector2 = Data.CAMP_SITES[i]
+		var td: Dictionary = Data.JUNGLE_TYPES[kind]
+		camps.append({
+			"id": _next_id(), "cls": "camp", "kind": kind, "name": str(td.name),
+			"team": Data.NEUTRAL_TEAM, "home": home, "pos": home, "radius": float(td.radius),
+			"hp": float(td.hp), "max_hp": float(td.hp), "dmg": float(td.dmg),
+			"reach": float(td.reach), "rate": float(td.rate), "speed": float(td.speed),
+			"alive": false, "respawn_t": Data.CAMP_FIRST_SPAWN, "atk_cd": 0.5,
+			"target": null, "hit_flash_t": 0.0, "slow_t": 0.0, "slow_amt": 0.0,
+			"stun_t": 0.0, "mark_t": 0.0, "mark_by": -1, "anim_t": float(i) * 0.7,
+			"is_boss": false,
+		})
+	for bp in Data.BOSS_PITS:
+		var btd: Dictionary = Data.JUNGLE_TYPES["boss"]
+		camps.append({
+			"id": _next_id(), "cls": "camp", "kind": "boss", "name": str(btd.name),
+			"team": Data.NEUTRAL_TEAM, "home": bp, "pos": bp, "radius": float(btd.radius),
+			"hp": float(btd.hp), "max_hp": float(btd.hp), "dmg": float(btd.dmg),
+			"reach": float(btd.reach), "rate": float(btd.rate), "speed": float(btd.speed),
+			"alive": false, "respawn_t": Data.BOSS_FIRST_SPAWN, "atk_cd": 0.6,
+			"target": null, "hit_flash_t": 0.0, "slow_t": 0.0, "slow_amt": 0.0,
+			"stun_t": 0.0, "mark_t": 0.0, "mark_by": -1, "anim_t": 0.0,
+			"is_boss": true,
+		})
+
+
+func _spawn_camp(c: Dictionary) -> void:
+	var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+	var mins: float = maxf(0.0, time) / 60.0
+	var max_hp: float = float(td.hp) + float(td.hp_min) * mins
+	c.max_hp = max_hp
+	c.hp = max_hp
+	c.dmg = float(td.dmg) + float(td.dmg_min) * mins
+	c.pos = c.home
+	c.alive = true
+	c.target = null
+	c.atk_cd = 0.5
+	c.hit_flash_t = 0.0
+	c.stun_t = 0.0
+	c.slow_t = 0.0
+	c.slow_amt = 0.0
+	_add_fx({"type": "ring", "pos": c.home, "color": td.color, "t": 0.0, "dur": 0.5, "r0": 4.0, "r1": float(c.radius) + 16.0, "w": 2.0})
+	if bool(c.is_boss):
+		_add_message("THE ANCIENT WARDEN HAS AWAKENED!", Data.GOLD, 3.0)
+
+
+func _update_camps(dt: float) -> void:
+	for c in camps:
+		c.anim_t = float(c.anim_t) + dt
+		if float(c.hit_flash_t) > 0.0:
+			c.hit_flash_t = maxf(0.0, float(c.hit_flash_t) - dt)
+		if float(c.stun_t) > 0.0:
+			c.stun_t = maxf(0.0, float(c.stun_t) - dt)
+		if float(c.slow_t) > 0.0:
+			c.slow_t = maxf(0.0, float(c.slow_t) - dt)
+			if c.slow_t <= 0.0:
+				c.slow_amt = 0.0
+		if not c.alive:
+			c.respawn_t = float(c.respawn_t) - dt
+			if c.respawn_t <= 0.0:
+				_spawn_camp(c)
+			continue
+		if float(c.atk_cd) > 0.0:
+			c.atk_cd = maxf(0.0, float(c.atk_cd) - dt)
+		if float(c.stun_t) > 0.0:
+			continue
+		var tgt = c.target
+		var home_d: float = c.pos.distance_to(c.home)
+		if tgt == null or not tgt.alive or home_d > Data.CAMP_LEASH_RANGE or tgt.pos.distance_to(c.home) > Data.CAMP_LEASH_RANGE + 36.0:
+			c.target = null
+			if home_d > 3.0:
+				var back: Vector2 = (c.home - c.pos).normalized()
+				c.pos += back * minf(home_d, float(c.speed) * 1.35 * dt)
+			c.hp = minf(float(c.max_hp), float(c.hp) + float(c.max_hp) * 0.14 * dt)
+			continue
+		var to_t: Vector2 = tgt.pos - c.pos
+		var d: float = to_t.length() - float(c.radius) - float(tgt.radius)
+		if d > float(c.reach):
+			var spd: float = float(c.speed) * (1.0 - float(c.slow_amt))
+			c.pos += to_t.normalized() * spd * dt
+		elif float(c.atk_cd) <= 0.0:
+			c.atk_cd = float(c.rate)
+			_deal_damage(c, tgt, float(c.dmg), "camp", true)
+			var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+			_add_fx({"type": "hit", "pos": tgt.pos + Vector2(0.0, -8.0), "color": td.color, "t": 0.0, "dur": 0.16, "size": 1.2 if bool(c.is_boss) else 0.9})
+			if bool(c.is_boss):
+				_add_fx({"type": "ring", "pos": c.pos, "color": td.accent, "t": 0.0, "dur": 0.3, "r0": 10.0, "r1": 46.0, "w": 2.0})
+
+
+func _kill_camp(c: Dictionary, killer) -> void:
+	if not c.alive:
+		return
+	c.alive = false
+	c.target = null
+	c.hp = 0.0
+	var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+	c.respawn_t = Data.BOSS_RESPAWN_TIME if bool(c.is_boss) else Data.CAMP_RESPAWN_TIME
+	_add_fx({"type": "burst", "pos": c.pos + Vector2(0.0, -10.0), "color": td.color, "t": 0.0, "dur": 0.55, "n": 20 if bool(c.is_boss) else 12, "spd": 85.0, "seed": float(c.id), "size": 2.2})
+	_add_fx({"type": "ring", "pos": c.pos, "color": td.accent, "t": 0.0, "dur": 0.45, "r0": 6.0, "r1": 52.0 if bool(c.is_boss) else 34.0, "w": 2.5})
+	if killer == null or killer.get("cls", "") != "hero":
+		return
+	var g_amt: int = int(td.gold)
+	var xp_amt: float = float(td.xp)
+	if bool(c.is_boss):
+		for a in heroes:
+			if int(a.team) == int(killer.team):
+				a.gold = int(a.gold) + g_amt
+				_add_xp(a, xp_amt)
+				if a.alive:
+					a.warden_buff_t = float(td.buff_dur)
+		_add_message("%s TEAM SLAIN ANCIENT WARDEN - TEAM SURGE!" % Data.TEAM_NAMES[int(killer.team)], Data.GOLD, 3.4)
+		_add_ftext(c.pos + Vector2(0.0, -28.0), "+%dG TEAM!" % g_amt, Data.GOLD, 1.3, 1)
+		shake = maxf(shake, 3.5)
+		if sfx != null:
+			sfx.play("boss_slain", -5.0)
+	else:
+		killer.gold = int(killer.gold) + g_amt
+		_add_xp(killer, xp_amt)
+		if str(td.buff) == "blue":
+			killer.blue_buff_t = float(td.buff_dur)
+			_add_ftext(killer.pos + Vector2(0.0, -38.0), "AZURE BUFF!", td.accent, 1.1, 1)
+		elif str(td.buff) == "red":
+			killer.red_buff_t = float(td.buff_dur)
+			_add_ftext(killer.pos + Vector2(0.0, -38.0), "EMBER BUFF!", td.accent, 1.1, 1)
+		_add_ftext(c.pos + Vector2(0.0, -22.0), "+%d" % g_amt, Data.GOLD, 0.9, 1)
+		if killer.is_player and sfx != null:
+			sfx.play("kill", -8.0, 1.12)

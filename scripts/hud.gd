@@ -202,6 +202,7 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 	_draw_minimap(l)
 	_draw_score(l)
 	_draw_info(l, p, live)
+	_draw_quick_buy(l, p, live)
 	if live:
 		_draw_messages(vp)
 		_draw_vignette(vp, p)
@@ -248,14 +249,16 @@ func _draw_minimap(l: Dictionary) -> void:
 	draw_rect(Rect2(x0, y0, mw, mh), Color(0.075, 0.165, 0.115, 0.97), true)
 	draw_rect(Rect2(x0, y0, mw, 4.0), Color(0.05, 0.12, 0.085, 0.9), true)
 	draw_rect(Rect2(x0, y0 + mh - 4.0, mw, 4.0), Color(0.05, 0.12, 0.085, 0.9), true)
-	# river: diagonal S-curve + the two oval boss pools
+	# river: diagonal S-curve + central boss pool (clamped inside minimap)
 	var rv_pts := PackedVector2Array()
+	var s_min: float = 72.0
+	var s_max: float = Data.WORLD.x - 72.0
 	for i in range(29):
-		var s: float = 140.0 + float(i) * (1928.0 / 28.0)
+		var s: float = lerpf(s_min, s_max, float(i) / 28.0)
 		var rp: Vector2 = Data.river_point(s, Data.river_k(s))
-		rv_pts.append(Vector2(x0 + rp.x * sc, y0 + rp.y * sc))
-	draw_polyline(rv_pts, Color(0.11, 0.33, 0.6, 0.9), 6.5)
-	draw_polyline(rv_pts, Color(0.25, 0.56, 0.9, 0.9), 3.4)
+		rv_pts.append(Vector2(x0 + clampf(rp.x * sc, 2.0, mw - 2.0), y0 + clampf(rp.y * sc, 2.0, mh - 2.0)))
+	draw_polyline(rv_pts, Color(0.11, 0.33, 0.6, 0.9), 5.5)
+	draw_polyline(rv_pts, Color(0.25, 0.56, 0.9, 0.9), 2.8)
 	for c in Data.RIVER_POOLS:
 		var cp := Vector2(x0 + float(c.x) * sc, y0 + float(c.y) * sc)
 		_ellipse_fill(cp, Data.RIVER_POOL_RX * sc + 1.0, Data.RIVER_POOL_RY * sc + 1.0, Color(0.11, 0.33, 0.6, 0.92))
@@ -282,6 +285,15 @@ func _draw_minimap(l: Dictionary) -> void:
 	for f in Data.FOUNTAINS:
 		var fp: Vector2 = Vector2(x0 + f.x * sc, y0 + f.y * sc)
 		draw_rect(Rect2(round(fp.x) - 1.0, round(fp.y) - 1.0, 3.0, 3.0), Color(0.42, 0.84, 1.0, 0.85), true)
+	# neutral camps & central boss
+	for c in game.camps:
+		if not c.alive:
+			continue
+		var td: Dictionary = Data.JUNGLE_TYPES[c.kind]
+		var cp2 := Vector2(x0 + float(c.pos.x) * sc, y0 + float(c.pos.y) * sc)
+		var cr_s: float = 3.2 if bool(c.is_boss) else 2.0
+		var dia := PackedVector2Array([cp2 + Vector2(0, -cr_s), cp2 + Vector2(cr_s, 0), cp2 + Vector2(0, cr_s), cp2 + Vector2(-cr_s, 0)])
+		draw_colored_polygon(dia, td.accent if bool(c.is_boss) else td.color)
 	# structures
 	for s in game.structures:
 		if not s.alive:
@@ -539,6 +551,39 @@ func _draw_info(l: Dictionary, p, _live: bool) -> void:
 	Art.text(self, str(int(p.gold)), Vector2(ix1, y0 + 6.0), Data.GOLD, 1, 2, true)
 	draw_line(Vector2(ix0 + 1.0, y0 + 16.5), Vector2(ix1, y0 + 16.5), Color(1.0, 1.0, 1.0, 0.10), 1.0)
 	Art.text(self, "KDA %d/%d/%d" % [int(p.kills), int(p.deaths), int(p.assists)], Vector2(ix0, y0 + 19.0), Data.UI_TEXT, 1, 0, true)
+
+func _draw_quick_buy(l: Dictionary, p, live: bool) -> void:
+	if p == null:
+		return
+	var qb: Rect2 = l.quick_buy
+	# Owned item pips tucked along the top-right below the info panel
+	var owned: Array = p.get("items", [])
+	for i in range(Data.MAX_ITEMS):
+		var px: float = qb.position.x + float(i) * 10.0
+		var py: float = qb.position.y - 4.0
+		var fill_c: Color = Color(0.10, 0.14, 0.22, 0.85)
+		if i < owned.size() and Data.ITEMS.has(owned[i]):
+			fill_c = Data.ITEMS[owned[i]].color
+		draw_rect(Rect2(px, py, 8.0, 2.5), fill_c, true)
+	if not live or not p.alive or game.debug_autoplay:
+		return
+	var next_id: String = Data.next_build_item(p.kind, owned)
+	if next_id == "" or not Data.ITEMS.has(next_id):
+		return
+	var it: Dictionary = Data.ITEMS[next_id]
+	if int(p.gold) < int(it.cost):
+		return
+	var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 6.5)
+	var r := Rect2(qb.position.x, qb.position.y + 1.0, qb.size.x, qb.size.y)
+	_panel(r, Data.GOLD.lerp(it.color, 0.35), 2.5, 0.85 + 0.15 * pulse, Color(0.06, 0.09, 0.16, 0.95))
+	# Item emblem diamond
+	var ic := Vector2(r.position.x + 11.0, r.position.y + r.size.y * 0.5)
+	var em := PackedVector2Array([ic + Vector2(0, -5), ic + Vector2(5, 0), ic + Vector2(0, 5), ic + Vector2(-5, 0)])
+	draw_colored_polygon(em, it.color)
+	Art.text(self, str(it.short), Vector2(r.position.x + 20.0, r.position.y + 4.0), Data.WHITE, 1, 0, true)
+	Art.text(self, "%dG" % int(it.cost), Vector2(r.position.x + r.size.x - 5.0, r.position.y + 4.0), Data.GOLD, 1, 2, true)
+	Art.text(self, "TAP TO BUY", Vector2(r.position.x + 20.0, r.position.y + 13.0), it.color.lightened(0.25), 1, 0, true)
+
 
 
 func _draw_messages(vp: Vector2) -> void:
