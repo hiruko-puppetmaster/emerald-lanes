@@ -350,7 +350,7 @@ func _make_hero(kind: String, team: int, pos: Vector2, is_player: bool) -> Dicti
 		"ai_jitter": bot_rng.randf_range(-5.0, 5.0), "target_mode": 0, "attack_pref": 0, "fountain": Data.FOUNTAINS[team],
 		"lane": Data.LANE_MID, "atk_target": null, "atk_target_t": -99.0, "in_bush": -1, "bush_reveal_t": 0.0, "stun_t": 0.0, "mark_t": 0.0, "mark_by": -1,
 		"items": [], "blue_buff_t": 0.0, "red_buff_t": 0.0, "warden_buff_t": 0.0,
-		"kill_streak": 0, "multi_kill": 0, "multi_kill_t": 0.0, "burn_t": 0.0, "burn_src": null,
+		"kill_streak": 0, "multi_kill": 0, "multi_kill_t": 0.0, "burn_t": 0.0, "burn_src": null, "recall_t": 0.0,
 	}
 	# Bots (and the debug-autoplay player) start with their level-1 point spent;
 	# a manual player keeps the point so the "+" badges are the first lesson.
@@ -558,7 +558,10 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 				start_match()
 		State.PAUSED:
 			var lp: Dictionary = Data.hud_layout(_vp())
-			if (lp.resume as Rect2).grow(6.0).has_point(pos):
+			if (lp.mute as Rect2).grow(4.0).has_point(pos):
+				if sfx != null:
+					sfx.enabled = not sfx.enabled
+			elif (lp.resume as Rect2).grow(6.0).has_point(pos):
 				_set_paused(false)
 			elif (lp.restart as Rect2).grow(6.0).has_point(pos):
 				start_match()
@@ -603,6 +606,9 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 					return
 			if pos.distance_to(l.atk) <= float(l.atk_r) + 2.0:
 				_player_basic_attack()
+				return
+			if player != null and player.alive and not debug_autoplay and pos.distance_to(l.recall) <= float(l.recall_r) + 4.0:
+				_start_recall(player)
 				return
 			if not joy_active and _hit_joy(l, pos):
 				var jc: Vector2 = l.joy
@@ -1414,6 +1420,18 @@ func _update_heroes(dt: float) -> void:
 		if mv.length() > 1.0:
 			mv = mv.normalized()
 		h.moving = mv.length() > 0.12
+		if float(h.get("recall_t", 0.0)) > 0.0:
+			if h.moving or float(h.get("stun_t", 0.0)) > 0.0:
+				h.recall_t = 0.0
+			else:
+				h.recall_t = maxf(0.0, float(h.recall_t) - dt)
+				if float(h.recall_t) <= 0.0:
+					h.pos = h.fountain
+					h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.25)
+					_add_fx({"type": "ring", "pos": h.pos, "color": Color(0.38, 0.88, 1.0), "t": 0.0, "dur": 0.5, "r0": 6.0, "r1": 34.0, "w": 2.2})
+					_add_ftext(h.pos + Vector2(0.0, -36.0), "RECALLED!", Color(0.45, 0.92, 1.0), 0.95, 1)
+					if h.is_player and sfx != null:
+						sfx.play("level_up", -8.0, 1.15)
 		if h.moving:
 			var ib: Dictionary = Data.hero_item_bonuses(h.items)
 			var wmult: float = 1.15 if float(h.get("warden_buff_t", 0.0)) > 0.0 else 1.0
@@ -1925,6 +1943,7 @@ func _perform_basic_attack(h, tgt, reach: float) -> void:
 	var ib: Dictionary = Data.hero_item_bonuses(h.items)
 	h.atk_cd = float(Data.HEROES[h.kind].rate) / (1.0 + float(ib.as))
 	h.attack_anim_t = 0.18
+	h.recall_t = 0.0
 	# Track who this hero is attacking so minions can bodyguard allied heroes.
 	h.atk_target = tgt
 	h.atk_target_t = time
@@ -2159,7 +2178,18 @@ func _pick_attack_target(h, reach: float):
 	# don't chase invulnerable structures when enemy minions/heroes exist
 	if best != null and best.get("is_struct", false) and not best.vulnerable:
 		return null
-	return best
+	if best != null:
+		return best
+	var cbest = null
+	var cd_best: float = 1e9
+	for c in camps:
+		if not c.alive:
+			continue
+		var dc: float = c.pos.distance_to(h.pos) - float(c.radius)
+		if dc <= reach + 2.0 and dc < cd_best:
+			cbest = c
+			cd_best = dc
+	return cbest
 
 
 func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void:
@@ -2195,6 +2225,7 @@ func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void
 			amount -= absorb
 		tgt.last_combat_t = time
 		tgt.last_attacker = src
+		tgt.recall_t = 0.0
 		tgt.hit_flash_t = 0.14
 		if amount <= 0.0:
 			return
@@ -2550,6 +2581,7 @@ func _cast_skill(h, k: int, dir: Vector2, tp: Vector2) -> bool:
 	var cdr: float = float(Data.hero_item_bonuses(h.items).cdr) + (0.25 if float(h.get("blue_buff_t", 0.0)) > 0.0 else 0.0)
 	h.cd[k] = maxf(1.2, float(sk.cd) * (1.0 - minf(0.55, cdr)))
 	h.cast_anim_t = 0.28
+	h.recall_t = 0.0
 	if h.is_player and sfx != null:
 		sfx.play("ult" if k == 2 else "skill", -7.0 if k == 2 else -8.5)
 	if int(h.get("in_bush", -1)) >= 0:
@@ -3200,6 +3232,31 @@ func _bot_control(h, dt: float) -> void:
 	if h.ai_skill_wait <= 0.0 and h.kind == "tide" and int(h.ranks[2]) > 0 and int(h.cd[2]) == 0 and hp_frac < 0.7 and (foe == null or foe.pos.distance_to(h.pos) > 150.0):
 		if _cast_skill(h, 2, Vector2.RIGHT, h.pos):
 			h.ai_skill_wait = 0.5
+	# Objective rotation: contest Ancient Warden or nearby buff camp when healthy
+	if hp_frac > 0.60 and foe == null and not can_siege:
+		var obj_camp = null
+		var obj_d: float = 1e9
+		for c in camps:
+			if not c.alive:
+				continue
+			var dc: float = c.pos.distance_to(h.pos)
+			if bool(c.is_boss) and dc < 320.0:
+				obj_camp = c
+				break
+			elif not bool(c.is_boss) and dc < 170.0 and dc < obj_d:
+				var has_b: bool = (c.kind == "blue" and float(h.get("blue_buff_t", 0.0)) > 0.0) or (c.kind == "red" and float(h.get("red_buff_t", 0.0)) > 0.0)
+				if not has_b:
+					obj_camp = c
+					obj_d = dc
+		if obj_camp != null:
+			var d_obj: float = obj_camp.pos.distance_to(h.pos) - float(obj_camp.radius)
+			if d_obj <= reach - 4.0:
+				h.move = Vector2.ZERO
+				if h.ai_skill_wait <= 0.0 and _bot_use_skills(h, obj_camp):
+					h.ai_skill_wait = 0.75
+			else:
+				h.move = _bot_safe_step(h, (obj_camp.pos - h.pos).normalized())
+			return
 	var tgt: Vector2 = _bot_lane_target(h, can_siege, front)
 	var dv: Vector2 = tgt - h.pos
 	if dv.length() > 3.0:
@@ -3374,3 +3431,16 @@ func _kill_camp(c: Dictionary, killer) -> void:
 		_add_ftext(c.pos + Vector2(0.0, -22.0), "+%d" % g_amt, Data.GOLD, 0.9, 1)
 		if killer.is_player and sfx != null:
 			sfx.play("kill", -8.0, 1.12)
+
+
+func _start_recall(h) -> void:
+	if h == null or not h.alive or float(h.get("stun_t", 0.0)) > 0.0:
+		return
+	if h.pos.distance_to(h.fountain) <= Data.FOUNTAIN_RADIUS:
+		return
+	if float(h.get("recall_t", 0.0)) > 0.0:
+		return
+	h.recall_t = 3.2
+	_add_ftext(h.pos + Vector2(0.0, -36.0), "RECALLING...", Color(0.45, 0.92, 1.0), 0.9, 1)
+	if h.is_player and sfx != null:
+		sfx.play("skill", -10.0, 1.25)

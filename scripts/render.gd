@@ -288,6 +288,10 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	var src := Rect2(float(frame) * 48.0, float(row) * 48.0, 48.0, 48.0)
 	var sz := 48.0
 	var pos := Vector2(h.pos.x - sz * 0.5 + lunge.x, h.pos.y - 43.0 + bob + lunge.y)
+	if float(h.get("recall_t", 0.0)) > 0.0:
+		var rp: float = clampf(1.0 - float(h.recall_t) / 3.2, 0.0, 1.0)
+		_dashed_circle(ci, h.pos, 19.0, Color(0.35, 0.88, 1.0, 0.85), 1.8, 12, 0.6, float(g.time) * 1.4)
+		ci.draw_arc(h.pos, 15.0, -PI * 0.5, -PI * 0.5 + TAU * rp, 24, Color(0.65, 0.96, 1.0, 0.95), 2.2)
 	if h.slow_t > 0.0:
 		var fc := Color(0.55, 0.82, 1.0, 0.55)
 		_draw_ring_px(ci, h.pos, 13.0, 1.5, fc, 14)

@@ -592,6 +592,8 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"joy_r": 40.0,
 		"joy_knob": 18.0,
 		"joy_travel": 23.0,
+		"recall": Vector2(152.0, h - 24.0),
+		"recall_r": 14.0,
 		"atk": atk,
 		"atk_r": 28.0,
 		"skills": skills,
@@ -609,6 +611,7 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"start": Rect2(w * 0.5 - 64.0, h * 0.645, 128.0, 28.0),
 		"resume": Rect2(w * 0.5 - 58.0, h * 0.5 + 4.0, 116.0, 24.0),
 		"restart": Rect2(w * 0.5 - 58.0, h * 0.5 + 34.0, 116.0, 24.0),
+		"mute": Rect2(w * 0.5 - 58.0, h * 0.5 - 24.0, 116.0, 22.0),
 		"again": Rect2(w * 0.5 - 64.0, h * 0.67, 128.0, 28.0),
 	}
 

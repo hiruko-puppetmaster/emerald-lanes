@@ -207,6 +207,7 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 		_draw_messages(vp)
 		_draw_vignette(vp, p)
 	_draw_joystick(l, p, live)
+	_draw_recall_btn(l, p, live)
 	_draw_skill_buttons(l, p, live)
 	_draw_attack_button(l, p, live)
 	_draw_helper_buttons(l, p, live)
@@ -666,6 +667,23 @@ func _draw_joystick(l: Dictionary, p, live: bool) -> void:
 	draw_circle(kc, 1.5, ColOr(ec, k))
 
 
+
+func _draw_recall_btn(l: Dictionary, p, live: bool) -> void:
+	if p == null or not live or game.debug_autoplay:
+		return
+	var rc: Vector2 = l.recall
+	var rr: float = float(l.recall_r)
+	var ch: bool = float(p.get("recall_t", 0.0)) > 0.0
+	var k: float = 1.0 if p.alive else 0.4
+	_ellipse_fill(rc, rr + 1.5, rr + 1.5, Color(0.02, 0.04, 0.08, 0.95 * k), 20)
+	_ellipse_fill(rc, rr, rr, ColOr(Color(0.10, 0.24, 0.38) if not ch else Color(0.18, 0.48, 0.72), 0.95 * k), 20)
+	_ring(rc, rr - 0.5, 1.5, ColOr(Color(0.45, 0.90, 1.0), (0.95 if ch else 0.65) * k), 22)
+	if ch:
+		var prog: float = clampf(1.0 - float(p.recall_t) / 3.2, 0.0, 1.0)
+		draw_arc(rc, rr - 2.5, -PI * 0.5, -PI * 0.5 + TAU * prog, 18, Data.GOLD, 2.0)
+	Art.text(self, "B", Vector2(rc.x, rc.y - 4.0), ColOr(Color(0.75, 0.96, 1.0), k), 1, 1, true)
+
+
 # --- bottom-right: skills, sword, target helpers, cancel -------------------
 func _draw_skill_buttons(l: Dictionary, p, live: bool) -> void:
 	var hd: Dictionary = Data.HEROES[p.kind]
@@ -1040,7 +1058,7 @@ func _draw_menu(vp: Vector2, l: Dictionary) -> void:
 	var cx: float = vp.x * 0.5
 	Art.text(self, "EMERALD LANES", Vector2(cx + 2.0, 21.0 + 2.0), Color(0.02, 0.1, 0.08, 0.9), 3, 1, false)
 	Art.text(self, "EMERALD LANES", Vector2(cx, 21.0), Color(0.72, 0.96, 0.55), 3, 1, false)
-	Art.text(self, "PIXEL ART 3-LANE MOBA PROTOTYPE", Vector2(cx, 46.0), Data.GOLD, 1, 1, true)
+	Art.text(self, "OFFLINE 3V3 TWIN-LANE PIXEL MOBA", Vector2(cx, 46.0), Data.GOLD, 1, 1, true)
 	# hero cards (tap any card to pick your hero)
 	var kinds: Array = Data.HERO_LIST
 	var n_cards: int = kinds.size()
@@ -1097,12 +1115,14 @@ func _draw_menu(vp: Vector2, l: Dictionary) -> void:
 func _draw_pause(vp: Vector2, l: Dictionary) -> void:
 	draw_rect(Rect2(0, 0, vp.x, vp.y), Color(0.02, 0.04, 0.08, 0.62), true)
 	var pw: float = 184.0
-	var ph: float = 132.0
+	var ph: float = 152.0
 	var px: float = round(vp.x * 0.5 - pw * 0.5)
-	var py: float = round(vp.y * 0.5 - 66.0)
+	var py: float = round(vp.y * 0.5 - 76.0)
 	_panel(Rect2(px, py, pw, ph), Data.GOLD, 4.0, 0.9, Color(0.05, 0.08, 0.145, 0.95))
 	draw_rect(Rect2(px + 7.0, py + 6.0, pw - 14.0, 21.0), ColOr(Data.GOLD, 0.12), true)
 	Art.text(self, "PAUSED", Vector2(vp.x * 0.5, py + 11.0), Data.GOLD, 2, 1, true)
+	var sfx_on: bool = game.sfx != null and bool(game.sfx.enabled)
+	_button(l.mute as Rect2, "SFX: ON" if sfx_on else "SFX: OFF", false, true, 1)
 	_button(l.resume as Rect2, "RESUME", true, true, 2)
 	_button(l.restart as Rect2, "RESTART", false, true, 1)
 	Art.text(self, "P / ESC: RESUME   R: RESTART   F3: DEBUG", Vector2(vp.x * 0.5, py + ph + 8.0), Data.UI_DIM, 1, 1, true)
@@ -1119,22 +1139,42 @@ func _draw_end(vp: Vector2, l: Dictionary) -> void:
 	Art.text(self, title, Vector2(cx, 20.0), tcol, 3, 1, false)
 	var sub: String = "THE RED CORE HAS FALLEN" if won else "THE BLUE CORE HAS FALLEN"
 	Art.text(self, sub, Vector2(cx, 44.0), Data.TEAM_LIGHT[1] if won else Data.TEAM_LIGHT[0], 1, 1, true)
-	# stats panel
-	var pw: float = 190.0
-	var ph: float = 86.0
+	# 3v3 MVP scoreboard panel
+	var pw: float = 340.0
+	var ph: float = 112.0
 	var px: float = round(cx - pw * 0.5)
-	var py: float = 58.0
-	_panel(Rect2(px, py, pw, ph), Data.GOLD, 3.0, 0.85, Color(0.05, 0.08, 0.145, 0.94))
-	Art.text(self, "MATCH TIME  %s" % _fmt_time(game.time), Vector2(cx, py + 7.0), Data.UI_TEXT, 1, 1, true)
-	Art.text(self, "BLUE %d  -  %d RED" % [int(game.team_kills[0]), int(game.team_kills[1])], Vector2(cx, py + 19.0), Data.UI_DIM, 1, 1, true)
-	draw_rect(Rect2(px + 12.0, py + 29.0, pw - 24.0, 1.0), ColOr(Data.UI_BORDER, 0.4), true)
-	if p != null:
-		_hero_portrait(Vector2(px + 14.0, py + 34.0), str(p.kind), 1, 0)
-		Art.text(self, "%s  LV %d" % [str(Data.HEROES[p.kind].name), int(p.level)], Vector2(px + 42.0, py + 35.0), Data.UI_TEXT, 1, 0, true)
-		Art.text(self, "K / D / A   %d / %d / %d" % [int(p.kills), int(p.deaths), int(p.assists)], Vector2(px + 42.0, py + 46.0), Data.UI_DIM, 1, 0, true)
-		_icon_coin(Vector2(px + 50.0, py + 64.0))
-		Art.text(self, "%d GOLD" % int(p.gold), Vector2(px + 61.0, py + 61.0), Data.GOLD, 1, 0, true)
-		Art.text(self, str(Data.HEROES[p.kind].title), Vector2(px + pw - 14.0, py + 61.0), ColOr(Data.HEROES[p.kind].color.lightened(0.15), 1.0), 1, 2, true)
+	var py: float = 54.0
+	_panel(Rect2(px, py, pw, ph), Data.GOLD, 3.0, 0.85, Color(0.05, 0.08, 0.145, 0.95))
+	Art.text(self, "TIME %s   |   BLUE %d - %d RED" % [_fmt_time(game.time), int(game.team_kills[0]), int(game.team_kills[1])], Vector2(cx, py + 7.0), Data.UI_TEXT, 1, 1, true)
+	draw_rect(Rect2(px + 10.0, py + 18.0, pw - 20.0, 1.0), ColOr(Data.UI_BORDER, 0.4), true)
+	var mvp_id: int = -1
+	var mvp_sc: float = -999.0
+	for hh in game.heroes:
+		var sc_h: float = float(hh.kills) * 3.0 + float(hh.assists) * 1.5 - float(hh.deaths) + (2.0 if int(hh.team) == game.winner else 0.0)
+		if sc_h > mvp_sc:
+			mvp_sc = sc_h
+			mvp_id = int(hh.id)
+	var col_idx := [0, 0]
+	for hh in game.heroes:
+		var tm: int = int(hh.team)
+		var row_i: int = int(col_idx[tm])
+		col_idx[tm] = row_i + 1
+		var rx: float = px + 8.0 + (166.0 if tm == 1 else 0.0)
+		var ry: float = py + 23.0 + float(row_i) * 28.0
+		var bg_r := Color(0.10, 0.18, 0.30, 0.55) if hh.is_player else Color(0.07, 0.10, 0.16, 0.55)
+		draw_rect(Rect2(rx, ry, 158.0, 24.0), bg_r, true)
+		draw_rect(Rect2(rx, ry, 2.0, 24.0), Data.TEAM_COLOR[tm], true)
+		_hero_portrait(Vector2(rx + 5.0, ry + 4.0), str(hh.kind), 0.7, 0)
+		var n_txt: String = str(hh.name) + ("*" if hh.is_player else "")
+		Art.text(self, n_txt, Vector2(rx + 26.0, ry + 3.0), Data.GOLD if hh.is_player else Data.UI_TEXT, 1, 0, true)
+		Art.text(self, "L%d  %d/%d/%d" % [int(hh.level), int(hh.kills), int(hh.deaths), int(hh.assists)], Vector2(rx + 26.0, ry + 13.0), Data.UI_DIM, 1, 0, true)
+		var its: Array = hh.get("items", [])
+		for ii in range(its.size()):
+			if Data.ITEMS.has(its[ii]):
+				draw_rect(Rect2(rx + 114.0 + float(ii) * 9.0, ry + 15.0, 7.0, 5.0), Data.ITEMS[its[ii]].color, true)
+		if int(hh.id) == mvp_id:
+			draw_rect(Rect2(rx + 130.0, ry + 2.0, 24.0, 9.0), Data.GOLD, true)
+			Art.text(self, "MVP", Vector2(rx + 142.0, ry + 3.0), Color(0.08, 0.06, 0.02), 1, 1, false)
 	var ar: Rect2 = l.again
 	_button(ar, "PLAY AGAIN", true, true, 2)
 	Art.text(self, "ENTER / R / TAP TO PLAY AGAIN", Vector2(cx, ar.position.y + 33.0), Data.UI_DIM, 1, 1, true)
