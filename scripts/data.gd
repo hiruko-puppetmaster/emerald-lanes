@@ -2,7 +2,7 @@ extends RefCounted
 ## Gameplay data tables, tuning constants and shared HUD layout for Emerald Lanes.
 
 const VIEW := Vector2(480.0, 270.0)
-const WORLD := Vector2(2208.0, 2208.0)
+const WORLD := Vector2(1408.0, 1408.0)
 const BLUE := 0
 const RED := 1
 const TEAM_NAMES := ["BLUE", "RED"]
@@ -10,10 +10,12 @@ const MAX_LEVEL := 15
 
 # The three classic MOBA lanes of the 180-degree symmetric square map.
 const LANE_TOP := 0
-const LANE_MID := 1
-const LANE_BOT := 2
-const LANE_IDS := ["top", "mid", "bottom"]
-const LANE_NAMES := ["TOP", "MID", "BOT"]
+const LANE_BOT := 1
+const LANE_MID := 0
+const LANE_COUNT := 2
+const INNER_TIER := 1
+const LANE_IDS := ["top", "bottom"]
+const LANE_NAMES := ["TOP", "BOT"]
 
 # --- skill leveling (MLBB-style) ---
 # Every hero level grants one skill point (15 total at level 15). Skills 1 and
@@ -43,82 +45,56 @@ const HEAL := Color(0.4, 0.96, 0.52, 1.0)
 const DANGER := Color(1.0, 0.365, 0.31, 1.0)
 const WHITE := Color(1.0, 1.0, 1.0, 1.0)
 
-# --- world layout (v2 3-lane square map, 2208 x 2208) ---
-# Blue base is the bottom-left plaza, red base the top-right plaza. The map is
-# 180-degree symmetric: rotate any point around (WORLD / 2) and teams swap.
-const FOUNTAINS := [Vector2(190.0, 2000.0), Vector2(2018.0, 208.0)]
-const FOUNTAIN_RADIUS := 72.0
-const PLAZA_RX := 184.0
-const PLAZA_RY := 142.0
-const PLAZA_CENTERS := [Vector2(290.0, 1918.0), Vector2(1918.0, 290.0)]
+# --- world layout (Compact 2-lane Legendary Heroes-style arena, 1408 x 1408) ---
+# Blue base is bottom-left, Red base is top-right. Exact 180-degree symmetry.
+const FOUNTAINS := [Vector2(150.0, 1258.0), Vector2(1258.0, 150.0)]
+const FOUNTAIN_RADIUS := 68.0
+const PLAZA_RX := 124.0
+const PLAZA_RY := 124.0
+const PLAZA_CENTERS := [Vector2(226.0, 1182.0), Vector2(1182.0, 226.0)]
 const HERO_SPAWNS := [
-	[Vector2(180.0, 2030.0), Vector2(212.0, 1988.0), Vector2(152.0, 1962.0)],
-	[Vector2(2028.0, 178.0), Vector2(1996.0, 220.0), Vector2(2056.0, 246.0)],
+	[Vector2(145.0, 1265.0), Vector2(175.0, 1235.0), Vector2(125.0, 1215.0)],
+	[Vector2(1263.0, 143.0), Vector2(1233.0, 173.0), Vector2(1283.0, 193.0)],
 ]
-# [team][lane] (top, mid, bottom) - matches the map pack spawn markers.
+# [team][lane] (top, bottom)
 const MINION_SPAWNS := [
-	[Vector2(286.0, 1720.0), Vector2(470.0, 1738.0), Vector2(540.0, 1920.0)],
-	[Vector2(1668.0, 288.0), Vector2(1738.0, 470.0), Vector2(1922.0, 488.0)],
+	[Vector2(226.0, 1080.0), Vector2(328.0, 1182.0)],
+	[Vector2(1080.0, 226.0), Vector2(1182.0, 328.0)],
 ]
-# Jungle camp markers (pack positions.txt); the two boss pits sit at (770,770)
-# and (1438,1438) in the river pools.
 const CAMP_SITES := [
-	Vector2(540.0, 880.0), Vector2(480.0, 1360.0), Vector2(680.0, 1260.0),
-	Vector2(860.0, 1660.0), Vector2(1260.0, 1680.0), Vector2(1668.0, 1328.0),
-	Vector2(1728.0, 848.0), Vector2(1528.0, 948.0), Vector2(1348.0, 548.0),
-	Vector2(948.0, 528.0),
+	Vector2(470.0, 645.0), Vector2(630.0, 940.0),
+	Vector2(938.0, 763.0), Vector2(778.0, 468.0),
 ]
-const BOSS_PITS := [Vector2(770.0, 770.0), Vector2(1438.0, 1438.0)]
-const CAMP_COLORS := ["blue", "green", "purple", "red", "yellow", "blue", "yellow", "green", "purple", "red"]
+const BOSS_PITS := [Vector2(704.0, 704.0)]
+const CAMP_COLORS := ["blue", "red", "blue", "red"]
 
-# Lane centre geometry. Sand lanes are 118 px wide (half 59); the top lane
-# follows the left edge and top edge with a rounded arc at the top-left corner,
-# the bottom lane mirrors it at the bottom-right corner, and mid is the main
-# diagonal x + y = 2208.
-const LANE_HALF := 59.0
-const WALK_LANE_HALF := 59.0
-const LANE_CORNER_R := 135.0
-const CORNER_TL := Vector2(420.0, 420.0)
-const CORNER_BR := Vector2(1788.0, 1788.0)
-const ROUTE_OFFSET := 34.0
-const ROUTE_ARC_R := 101.0
-# Minion routes are offset from tower centre lines by 34 px so every wave
-# clears tower bodies (body R 15) with comfortable margin.
-const TOP_LANE_X := 285.0
-const TOP_LANE_Y := 285.0
-const BOT_LANE_Y := 1923.0
-const RIGHT_LANE_X := 1923.0
+const LANE_HALF := 54.0
+const WALK_LANE_HALF := 54.0
+const LANE_CORNER_R := 100.0
+const CORNER_TL := Vector2(326.0, 326.0)
+const CORNER_BR := Vector2(1082.0, 1082.0)
+const ROUTE_OFFSET := 32.0
+const ROUTE_ARC_R := 68.0
+const TOP_LANE_X := 226.0
+const TOP_LANE_Y := 226.0
+const BOT_LANE_Y := 1182.0
+const RIGHT_LANE_X := 1182.0
 
-# Walkable square inside the map border frame.
-const WALK_X_MIN := 92.0
-const WALK_X_MAX := 2116.0
-const WALK_Y_MIN := 92.0
-const WALK_Y_MAX := 2116.0
+const WALK_X_MIN := 72.0
+const WALK_X_MAX := 1336.0
+const WALK_Y_MIN := 72.0
+const WALK_Y_MAX := 1336.0
 
-# River: parameterised by s = (x + y) / 2 along the main diagonal and
-# k = (x - y) / sqrt(2) perpendicular to it (positive = north-east bank).
-# The centreline follows the pack's S-curve (odd-symmetric around s = 1104),
-# with wide circular boss pools at s = 770 and s = 1438.
-const RIVER_HALF := 62.0
-# Wide oval boss pools in the river (measured from the pack). 180-degree
-# symmetric: the second pool is the rotation of the first around the centre.
-const RIVER_POOL_RX := 157.0
-const RIVER_POOL_RY := 124.0
-const RIVER_POOLS := [Vector2(770.0, 770.0), Vector2(1438.0, 1438.0)]
+const RIVER_HALF := 34.0
+const RIVER_POOL_RX := 86.0
+const RIVER_POOL_RY := 72.0
+const RIVER_POOLS := [Vector2(704.0, 704.0)]
 const RIVER_K_TABLE := [
-	[0.0, 0.0], [200.0, 0.0], [280.0, 0.0], [400.0, 0.0], [450.0, 45.0],
-	[500.0, -35.0], [560.0, -25.0], [610.0, -10.0], [660.0, 18.0],
-	[710.0, -10.0], [770.0, 0.0], [830.0, 12.0], [880.0, -50.0],
-	[920.0, -90.0], [970.0, -72.0], [1020.0, -38.0], [1065.0, -12.0],
-	[1104.0, 0.0],
+	[0.0, 0.0], [352.0, 12.0], [704.0, 0.0],
 ]
-# Three stone bridges cross the river perpendicular to the diagonal at the
-# top-left corner arc, map centre and bottom-right corner arc. Each is an
-# oriented walkable rectangle in (s, k) river coordinates.
 const BRIDGES := [
-	{"s": 350.0, "half_s": 44.0, "half_k": 108.0},
-	{"s": 1104.0, "half_s": 44.0, "half_k": 108.0},
-	{"s": 1858.0, "half_s": 44.0, "half_k": 108.0},
+	{"s": 256.0, "half_s": 36.0, "half_k": 78.0},
+	{"s": 1152.0, "half_s": 36.0, "half_k": 78.0},
 ]
 
 
@@ -146,9 +122,9 @@ static func _river_k_base(s: float) -> float:
 
 ## River centreline k-offset at diagonal position s (odd-symmetric around the map centre).
 static func river_k(s: float) -> float:
-	var sc: float = clampf(s, 0.0, 2208.0)
+	var sc: float = clampf(s, 0.0, 1408.0)
 	if sc > 1104.0:
-		return -_river_k_base(2208.0 - sc)
+		return -_river_k_base(1408.0 - sc)
 	return _river_k_base(sc)
 
 
@@ -188,42 +164,23 @@ static func on_bridge(p: Vector2, r: float = 0.0) -> bool:
 # Each entry is [a, b, half_thickness]. Heroes and minions collide with these while
 # walking; dash skills may leap over thin walls onto a walkable landing point.
 const JUNGLE_WALLS := [
-	[Vector2(430.0, 690.0), Vector2(495.0, 760.0), 8.0],
-	[Vector2(1778.0, 1518.0), Vector2(1713.0, 1448.0), 8.0],
-	[Vector2(560.0, 995.0), Vector2(650.0, 1020.0), 8.0],
-	[Vector2(1648.0, 1213.0), Vector2(1558.0, 1188.0), 8.0],
-	[Vector2(780.0, 1140.0), Vector2(825.0, 1210.0), 8.0],
-	[Vector2(1428.0, 1068.0), Vector2(1383.0, 998.0), 8.0],
-	[Vector2(805.0, 1575.0), Vector2(880.0, 1610.0), 8.0],
-	[Vector2(1403.0, 633.0), Vector2(1328.0, 598.0), 8.0],
-	[Vector2(1060.0, 1690.0), Vector2(1155.0, 1665.0), 8.0],
-	[Vector2(1148.0, 518.0), Vector2(1053.0, 543.0), 8.0],
-	[Vector2(470.0, 1515.0), Vector2(520.0, 1475.0), 8.0],
-	[Vector2(1738.0, 693.0), Vector2(1688.0, 733.0), 8.0],
+	[Vector2(375.0, 555.0), Vector2(445.0, 595.0), 8.0],
+	[Vector2(1033.0, 853.0), Vector2(963.0, 813.0), 8.0],
+	[Vector2(520.0, 825.0), Vector2(595.0, 855.0), 8.0],
+	[Vector2(888.0, 583.0), Vector2(813.0, 553.0), 8.0],
+	[Vector2(740.0, 960.0), Vector2(820.0, 940.0), 8.0],
+	[Vector2(668.0, 448.0), Vector2(588.0, 468.0), 8.0],
 ]
 
-# 36 symmetric tall-grass ambush bush ellipses (matching tools/gen_bg.py)
-# Each entry is [center, rx, ry]. Standing inside conceals a hero from enemies
-# outside the bush (unless revealed by attacking/casting or proximity < 52 px).
 const BUSHES := [
-	[Vector2(865.0, 1185.0), 22.0, 13.0], [Vector2(1343.0, 1023.0), 22.0, 13.0],
-	[Vector2(995.0, 1355.0), 24.0, 13.0], [Vector2(1213.0, 853.0), 24.0, 13.0],
-	[Vector2(960.0, 1135.0), 20.0, 12.0], [Vector2(1248.0, 1073.0), 20.0, 12.0],
-	[Vector2(765.0, 1315.0), 22.0, 13.0], [Vector2(1443.0, 893.0), 22.0, 13.0],
-	[Vector2(400.0, 610.0), 22.0, 13.0], [Vector2(1808.0, 1598.0), 22.0, 13.0],
-	[Vector2(400.0, 960.0), 24.0, 14.0], [Vector2(1808.0, 1248.0), 24.0, 14.0],
-	[Vector2(410.0, 1190.0), 22.0, 13.0], [Vector2(1798.0, 1018.0), 22.0, 13.0],
-	[Vector2(620.0, 825.0), 20.0, 12.0], [Vector2(1588.0, 1383.0), 20.0, 12.0],
-	[Vector2(960.0, 1795.0), 24.0, 14.0], [Vector2(1248.0, 413.0), 24.0, 14.0],
-	[Vector2(1185.0, 1795.0), 22.0, 13.0], [Vector2(1023.0, 413.0), 22.0, 13.0],
-	[Vector2(1410.0, 1795.0), 24.0, 14.0], [Vector2(798.0, 413.0), 24.0, 14.0],
-	[Vector2(1320.0, 1595.0), 20.0, 12.0], [Vector2(888.0, 613.0), 20.0, 12.0],
-	[Vector2(615.0, 935.0), 20.0, 12.0], [Vector2(1593.0, 1273.0), 20.0, 12.0],
-	[Vector2(565.0, 1330.0), 22.0, 13.0], [Vector2(1643.0, 878.0), 22.0, 13.0],
-	[Vector2(735.0, 1195.0), 20.0, 12.0], [Vector2(1473.0, 1013.0), 20.0, 12.0],
-	[Vector2(935.0, 1585.0), 20.0, 12.0], [Vector2(1273.0, 623.0), 20.0, 12.0],
-	[Vector2(610.0, 675.0), 22.0, 13.0], [Vector2(1598.0, 1533.0), 22.0, 13.0],
-	[Vector2(885.0, 920.0), 20.0, 12.0], [Vector2(1323.0, 1288.0), 20.0, 12.0],
+	[Vector2(315.0, 745.0), 22.0, 13.0], [Vector2(1093.0, 663.0), 22.0, 13.0],
+	[Vector2(315.0, 480.0), 20.0, 13.0], [Vector2(1093.0, 928.0), 20.0, 13.0],
+	[Vector2(660.0, 1092.0), 22.0, 13.0], [Vector2(748.0, 316.0), 22.0, 13.0],
+	[Vector2(925.0, 1092.0), 20.0, 13.0], [Vector2(483.0, 316.0), 20.0, 13.0],
+	[Vector2(545.0, 680.0), 23.0, 14.0], [Vector2(863.0, 728.0), 23.0, 14.0],
+	[Vector2(680.0, 845.0), 23.0, 14.0], [Vector2(728.0, 563.0), 23.0, 14.0],
+	[Vector2(142.0, 760.0), 18.0, 26.0], [Vector2(1266.0, 648.0), 18.0, 26.0],
+	[Vector2(648.0, 1266.0), 26.0, 18.0], [Vector2(760.0, 142.0), 26.0, 18.0],
 ]
 
 
@@ -274,60 +231,41 @@ static func lane_centerline(lane: int) -> Array:
 	var out: Array = []
 	match lane:
 		LANE_TOP:
-			out.append(Vector2(286.0, 1840.0))
-			out.append(Vector2(286.0, 1720.0))
-			out.append(Vector2(TOP_LANE_X, 1720.0))
-			out.append(Vector2(TOP_LANE_X, 420.0))
+			out.append(Vector2(TOP_LANE_X, 1080.0))
+			out.append(Vector2(TOP_LANE_X, CORNER_TL.y))
 			_push_arc(out, CORNER_TL, LANE_CORNER_R, PI, PI * 1.5, 6)
-			_push_line(out, Vector2(420.0, TOP_LANE_Y), Vector2(1640.0, TOP_LANE_Y), 120.0)
-			_push_line(out, Vector2(1640.0, TOP_LANE_Y), Vector2(1918.0, 290.0), 130.0)
-		LANE_MID:
-			out.append(Vector2(380.0, 1828.0))
-			out.append(Vector2(470.0, 1738.0))
-			_push_line(out, Vector2(470.0, 1738.0), Vector2(1738.0, 470.0), 120.0)
-			_push_line(out, Vector2(1738.0, 470.0), Vector2(1918.0, 290.0), 130.0)
+			_push_line(out, Vector2(CORNER_TL.x, TOP_LANE_Y), Vector2(1080.0, TOP_LANE_Y), 100.0)
+			_push_line(out, Vector2(1080.0, TOP_LANE_Y), Vector2(1182.0, 226.0), 110.0)
 		LANE_BOT:
-			out.append(Vector2(410.0, 1920.0))
-			out.append(Vector2(540.0, 1920.0))
-			out.append(Vector2(540.0, BOT_LANE_Y))
+			out.append(Vector2(328.0, BOT_LANE_Y))
 			out.append(Vector2(CORNER_BR.x, BOT_LANE_Y))
 			_push_arc(out, CORNER_BR, LANE_CORNER_R, PI * 0.5, 0.0, 6)
-			_push_line(out, Vector2(RIGHT_LANE_X, CORNER_BR.y), Vector2(RIGHT_LANE_X, 488.0), 120.0)
-			_push_line(out, Vector2(RIGHT_LANE_X, 488.0), Vector2(1918.0, 290.0), 130.0)
+			_push_line(out, Vector2(RIGHT_LANE_X, CORNER_BR.y), Vector2(RIGHT_LANE_X, 328.0), 100.0)
+			_push_line(out, Vector2(RIGHT_LANE_X, 328.0), Vector2(1182.0, 226.0), 110.0)
 	return out
 
 
-## All three lane centreline polylines (blue -> red direction).
 static func lane_centerlines() -> Array:
-	return [lane_centerline(LANE_TOP), lane_centerline(LANE_MID), lane_centerline(LANE_BOT)]
+	return [lane_centerline(LANE_TOP), lane_centerline(LANE_BOT)]
 
 
-## Blue team minion routes for top / mid / bottom, blue base -> red core.
-## Every route keeps a 34 px offset from tower centre lines (clearance > 10 px
-## from structure bodies even for siege minions).
 static func blue_routes() -> Array:
 	var top: Array = []
-	top.append(Vector2(286.0, 1720.0))
-	_push_line(top, Vector2(286.0, 1720.0), Vector2(319.0, 1660.0), 999.0)
-	_push_line(top, Vector2(319.0, 1660.0), Vector2(319.0, 420.0), 112.0)
+	top.append(Vector2(226.0, 1080.0))
+	_push_line(top, Vector2(226.0, 1080.0), Vector2(258.0, 1020.0), 999.0)
+	_push_line(top, Vector2(258.0, 1020.0), Vector2(258.0, 326.0), 96.0)
 	_push_arc(top, CORNER_TL, ROUTE_ARC_R, PI, PI * 1.5, 4)
-	_push_line(top, Vector2(420.0, 319.0), Vector2(1760.0, 319.0), 116.0)
-	_push_line(top, Vector2(1760.0, 319.0), Vector2(1918.0, 290.0), 999.0)
-
-	var mid: Array = []
-	mid.append(Vector2(470.0, 1738.0))
-	mid.append(Vector2(494.0, 1762.0))
-	_push_line(mid, Vector2(494.0, 1762.0), Vector2(1823.0, 433.0), 124.0)
-	_push_line(mid, Vector2(1823.0, 433.0), Vector2(1918.0, 290.0), 999.0)
+	_push_line(top, Vector2(326.0, 258.0), Vector2(1080.0, 258.0), 96.0)
+	_push_line(top, Vector2(1080.0, 258.0), Vector2(1182.0, 226.0), 999.0)
 
 	var bot: Array = []
-	bot.append(Vector2(540.0, 1920.0))
-	_push_line(bot, Vector2(540.0, 1920.0), Vector2(590.0, 1889.0), 999.0)
-	_push_line(bot, Vector2(590.0, 1889.0), Vector2(1788.0, 1889.0), 116.0)
+	bot.append(Vector2(328.0, 1182.0))
+	_push_line(bot, Vector2(328.0, 1182.0), Vector2(388.0, 1150.0), 999.0)
+	_push_line(bot, Vector2(388.0, 1150.0), Vector2(1082.0, 1150.0), 96.0)
 	_push_arc(bot, CORNER_BR, ROUTE_ARC_R, PI * 0.5, 0.0, 4)
-	_push_line(bot, Vector2(1889.0, 1788.0), Vector2(1889.0, 490.0), 116.0)
-	_push_line(bot, Vector2(1889.0, 490.0), Vector2(1918.0, 290.0), 999.0)
-	return [top, mid, bot]
+	_push_line(bot, Vector2(1150.0, 1082.0), Vector2(1150.0, 328.0), 96.0)
+	_push_line(bot, Vector2(1150.0, 328.0), Vector2(1182.0, 226.0), 999.0)
+	return [top, bot]
 
 
 static func _mirror_route(src: Array) -> Array:
@@ -337,11 +275,9 @@ static func _mirror_route(src: Array) -> Array:
 	return out
 
 
-## Red team minion routes for top / mid / bottom. Derived by 180-degree rotation
-## of the blue routes: blue top mirrors into red bottom, mid mirrors into mid.
 static func red_routes() -> Array:
 	var b: Array = blue_routes()
-	return [_mirror_route(b[LANE_BOT]), _mirror_route(b[LANE_MID]), _mirror_route(b[LANE_TOP])]
+	return [_mirror_route(b[LANE_BOT]), _mirror_route(b[LANE_TOP])]
 
 
 # --- minion waves ---
@@ -380,26 +316,16 @@ const MINION_STATE_COMBAT := "combat"
 # as ANY enemy inner (tier 2) tower falls. Pack spawn measurements place the
 # towers on the lane centre lines; all 20 entries are 180-degree symmetric.
 const STRUCTURES := [
-	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 1590.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 1230.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(285.0, 830.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(534.0, 1674.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(714.0, 1494.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_MID, "cls": "tower", "pos": Vector2(899.0, 1309.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(646.0, 1923.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1006.0, 1923.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1406.0, 1923.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
-	{"team": 0, "lane": -1, "cls": "core", "pos": Vector2(290.0, 1918.0), "tier": 0, "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
-	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(802.0, 285.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(1202.0, 285.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(1562.0, 285.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1309.0, 899.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1494.0, 714.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_MID, "cls": "tower", "pos": Vector2(1674.0, 534.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 1378.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 978.0), "tier": 1, "hp": 1000.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1923.0, 618.0), "tier": 2, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
-	{"team": 1, "lane": -1, "cls": "core", "pos": Vector2(1918.0, 290.0), "tier": 0, "hp": 1700.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
+	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(226.0, 940.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(226.0, 610.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(468.0, 1182.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(798.0, 1182.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 0},
+	{"team": 0, "lane": -1, "cls": "core", "pos": Vector2(226.0, 1182.0), "tier": 0, "hp": 1600.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 1},
+	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(610.0, 226.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_TOP, "cls": "tower", "pos": Vector2(940.0, 226.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1182.0, 798.0), "tier": 0, "hp": 950.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": LANE_BOT, "cls": "tower", "pos": Vector2(1182.0, 468.0), "tier": 1, "hp": 1050.0, "dmg": 64.0, "range": 100.0, "rate": 0.85, "sprite_row": 2},
+	{"team": 1, "lane": -1, "cls": "core", "pos": Vector2(1182.0, 226.0), "tier": 0, "hp": 1600.0, "dmg": 52.0, "range": 106.0, "rate": 1.0, "sprite_row": 3},
 ]
 
 # --- hero roles and attack ranges ---

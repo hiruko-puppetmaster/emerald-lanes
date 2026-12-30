@@ -264,7 +264,7 @@ func _draw_minimap(l: Dictionary) -> void:
 	for c in Data.PLAZA_CENTERS:
 		var pc := Vector2(x0 + float(c.x) * sc, y0 + float(c.y) * sc)
 		_ellipse_fill(pc, Data.PLAZA_RX * sc, Data.PLAZA_RY * sc, Color(0.58, 0.52, 0.35, 0.62))
-	for lane in range(3):
+	for lane in range(Data.LANE_COUNT):
 		var pts := PackedVector2Array()
 		for pt in Data.lane_centerline(lane):
 			pts.append(Vector2(x0 + float(pt.x) * sc, y0 + float(pt.y) * sc))

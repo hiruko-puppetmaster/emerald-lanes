@@ -20,7 +20,7 @@ func _run() -> void:
 	await process_frame
 	_check(g._vp() == Vector2(480.0, 270.0), "logical viewport 480x270 at 16:9")
 	_check(g.player != null and g.heroes.size() == 6, "initial roster")
-	_check(g.structures.size() == 20, "initial structures (9 towers + core per team)")
+	_check(g.structures.size() == 10, "initial structures (4 towers + core per team)")
 	# --- menu state sanity: a few frames of _update_match must not be needed
 	g.debug_autoplay = true
 	g.start_match()

@@ -180,7 +180,7 @@ func _next_id() -> int:
 func _build_lane_segments() -> void:
 	lane_centers = Data.lane_centerlines()
 	lane_segs.clear()
-	for lane in range(3):
+	for lane in range(lane_centers.size()):
 		var pts: Array = lane_centers[lane]
 		for i in range(pts.size() - 1):
 			var a: Vector2 = pts[i]
@@ -301,7 +301,7 @@ func _reset_match() -> void:
 	# blue is Bramble mid / Tide top / Ember bottom and red is the 180-degree
 	# mirror (Bramble mid / Ember top / Tide bottom), so every matchup is
 	# repeated on the opposite side of the map.
-	var hero_lanes := [Data.LANE_MID, Data.LANE_TOP, Data.LANE_BOT]
+	var hero_lanes := [Data.LANE_TOP, Data.LANE_BOT, Data.LANE_TOP]
 	var pick: String = selected_hero if Data.HEROES.has(selected_hero) else "bramble"
 	var allies := []
 	for k in ["tide", "ember", "bramble", "valen"]:
@@ -1032,7 +1032,7 @@ func _camera_target() -> Vector2:
 	if state == State.MENU:
 		# Slow showcase pan across the blue half of the square map.
 		var t: float = menu_t * 0.22
-		var mt := Vector2(560.0 + sin(t * 0.33) * 160.0, 1620.0 + cos(t * 0.27) * 130.0)
+		var mt := Vector2(460.0 + sin(t * 0.33) * 140.0, 960.0 + cos(t * 0.27) * 110.0)
 		mt.x = clampf(mt.x, vp.x * 0.5, Data.WORLD.x - vp.x * 0.5)
 		mt.y = clampf(mt.y, vp.y * 0.5, Data.WORLD.y - vp.y * 0.5)
 		return mt
@@ -1076,14 +1076,14 @@ func _update_vulnerability() -> void:
 	for s in structures:
 		if s.cls == "tower":
 			var tm: int = int(s.team)
-			var ln: int = clampi(int(s.lane), 0, 2)
+			var ln: int = clampi(int(s.lane), 0, Data.LANE_NAMES.size() - 1)
 			if s.alive:
 				lowest[tm][ln] = mini(int(lowest[tm][ln]), int(s.tier))
-			if int(s.tier) == 2 and not s.alive:
+			if int(s.tier) == Data.INNER_TIER and not s.alive:
 				core_exposed[tm] = true
 	for s in structures:
 		if s.cls == "tower":
-			s.vulnerable = int(s.tier) <= int(lowest[int(s.team)][clampi(int(s.lane), 0, 2)])
+			s.vulnerable = int(s.tier) <= int(lowest[int(s.team)][clampi(int(s.lane), 0, Data.LANE_NAMES.size() - 1)])
 		elif s.cls == "core":
 			s.vulnerable = core_exposed[int(s.team)]
 
@@ -1092,7 +1092,7 @@ func _update_vulnerability() -> void:
 ## guarding `lane` for `team`, which unlocks super minions in that lane's waves.
 func _super_minions_for(team: int, lane: int) -> bool:
 	for s in structures:
-		if s.cls == "tower" and int(s.team) == int(team) and int(s.lane) == int(lane) and int(s.tier) == 2:
+		if s.cls == "tower" and int(s.team) == int(team) and int(s.lane) == int(lane) and int(s.tier) == Data.INNER_TIER:
 			return not s.alive
 	return false
 
@@ -1104,7 +1104,7 @@ func _spawn_wave() -> void:
 	var gold_mult: float = Data.minion_gold_mult(time)
 	var announced_super := false
 	for team in range(2):
-		for lane in range(3):
+		for lane in range(Data.LANE_COUNT):
 			var has_super: bool = _super_minions_for(1 - team, lane)
 			var spawn: Vector2 = Data.MINION_SPAWNS[team][lane]
 			var route: Array = routes_blue[lane] if team == Data.BLUE else routes_red[lane]
@@ -2260,10 +2260,10 @@ func _structure_died(s, killer) -> void:
 	if s.cls == "tower":
 		var lane_txt: String = ""
 		if int(s.lane) >= 0:
-			lane_txt = " " + str(Data.LANE_NAMES[clampi(int(s.lane), 0, 2)])
+			lane_txt = " " + str(Data.LANE_NAMES[clampi(int(s.lane), 0, Data.LANE_NAMES.size() - 1)])
 		_add_message("%s%s TOWER DESTROYED" % [Data.TEAM_NAMES[s.team], lane_txt], Data.TEAM_LIGHT[1 - s.team], 2.8)
-		if int(s.tier) == 2 and int(s.lane) >= 0:
-			_add_message("SUPER MINIONS UNLOCKED - %s LANE" % str(Data.LANE_NAMES[clampi(int(s.lane), 0, 2)]), Data.GOLD, 2.6)
+		if int(s.tier) == Data.INNER_TIER and int(s.lane) >= 0:
+			_add_message("SUPER MINIONS UNLOCKED - %s LANE" % str(Data.LANE_NAMES[clampi(int(s.lane), 0, Data.LANE_NAMES.size() - 1)]), Data.GOLD, 2.6)
 	elif s.cls == "core":
 		if winner < 0:
 			winner = 1 - int(s.team)
@@ -2985,9 +2985,10 @@ func _bot_control(h, dt: float) -> void:
 		return
 
 	var front = _enemy_front_structure(h.team, int(h.lane))
-	if front == null and int(h.lane) != Data.LANE_MID:
-		# Fall back to the mid lane if our lane has nothing left to push.
-		front = _enemy_front_structure(h.team, Data.LANE_MID)
+	if front == null:
+		# Fall back to the other lane if our lane has nothing left to push.
+		var alt_lane: int = Data.LANE_BOT if int(h.lane) == Data.LANE_TOP else Data.LANE_TOP
+		front = _enemy_front_structure(h.team, alt_lane)
 	var can_siege: bool = front != null and _bot_can_siege(h, front)
 	var reach: float = Data.hero_reach(h.kind)
 	var front_d: float = front.pos.distance_to(h.pos) - float(front.radius) if front != null else 9999.0
