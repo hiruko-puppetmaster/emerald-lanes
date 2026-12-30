@@ -1067,7 +1067,7 @@ func _draw_end(vp: Vector2, l: Dictionary) -> void:
 	draw_rect(Rect2(0, 0, vp.x, vp.y), Color(0.02, 0.04, 0.08, 0.64), true)
 	var cx: float = vp.x * 0.5
 	var p = game.player
-	var won: bool = game.winner == Data.BLUE
+	var won: bool = game.winner == (int(p.team) if p != null else Data.BLUE)
 	var title: String = "VICTORY" if won else "DEFEAT"
 	var tcol: Color = Data.GOLD if won else Data.DANGER
 	Art.text(self, title, Vector2(cx + 2.0, 20.0 + 2.0), Color(0.02, 0.05, 0.08, 0.9), 3, 1, false)

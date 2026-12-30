@@ -2103,7 +2103,7 @@ func _pick_attack_target(h, reach: float):
 
 
 func _deal_damage(src, tgt, amount: float, kind: String, is_basic: bool) -> void:
-	if tgt == null or not tgt.alive or amount <= 0.0:
+	if winner >= 0 or tgt == null or not tgt.alive or amount <= 0.0:
 		return
 	if tgt.get("is_struct", false):
 		if not tgt.vulnerable:
@@ -2264,10 +2264,13 @@ func _structure_died(s, killer) -> void:
 		_add_message("%s%s TOWER DESTROYED" % [Data.TEAM_NAMES[s.team], lane_txt], Data.TEAM_LIGHT[1 - s.team], 2.8)
 		if int(s.tier) == 2 and int(s.lane) >= 0:
 			_add_message("SUPER MINIONS UNLOCKED - %s LANE" % str(Data.LANE_NAMES[clampi(int(s.lane), 0, 2)]), Data.GOLD, 2.6)
-	else:
-		winner = 1 - s.team
-		match_over_t = 0.0
-		_add_message("VICTORY - RED CORE DESTROYED" if winner == Data.BLUE else "DEFEAT - BLUE CORE DESTROYED", Data.GOLD if winner == Data.BLUE else Data.DANGER, 4.0)
+	elif s.cls == "core":
+		if winner < 0:
+			winner = 1 - int(s.team)
+			match_over_t = 0.0
+			var p_team: int = int(player.team) if player != null else Data.BLUE
+			var p_won: bool = winner == p_team
+			_add_message("VICTORY - RED CORE DESTROYED" if p_won else "DEFEAT - BLUE CORE DESTROYED", Data.GOLD if p_won else Data.DANGER, 4.0)
 
 
 # ===========================================================================
