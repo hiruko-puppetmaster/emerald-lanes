@@ -141,7 +141,7 @@ func _button(rect: Rect2, label: String, pulse: bool = false, hot: bool = true, 
 	Art.text(self, label, Vector2(rr.position.x + rr.size.x * 0.5, rr.position.y + round((rr.size.y - th) * 0.5) + 1.0), Data.GOLD if pulse else Data.UI_TEXT, scale, 1, true)
 
 
-func _hero_portrait(pos: Vector2, kind: String, scale: int, frame: int = 0) -> void:
+func _hero_portrait(pos: Vector2, kind: String, scale: float, frame: int = 0) -> void:
 	var hd: Dictionary = Data.HEROES[kind]
 	var tex: Texture2D = Art.tex("heroes")
 	if tex == null:
@@ -675,13 +675,32 @@ func _draw_recall_btn(l: Dictionary, p, live: bool) -> void:
 	var rr: float = float(l.recall_r)
 	var ch: bool = float(p.get("recall_t", 0.0)) > 0.0
 	var k: float = 1.0 if p.alive else 0.4
-	_ellipse_fill(rc, rr + 1.5, rr + 1.5, Color(0.02, 0.04, 0.08, 0.95 * k), 20)
-	_ellipse_fill(rc, rr, rr, ColOr(Color(0.10, 0.24, 0.38) if not ch else Color(0.18, 0.48, 0.72), 0.95 * k), 20)
-	_ring(rc, rr - 0.5, 1.5, ColOr(Color(0.45, 0.90, 1.0), (0.95 if ch else 0.65) * k), 22)
+	var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 7.0)
+	if ch:
+		draw_circle(rc, rr + 3.5 + pulse * 1.5, Color(0.32, 0.88, 1.0, 0.22 * k))
+	_ellipse_fill(rc + Vector2(0.0, 1.5), rr + 2.0, rr + 2.0, Color(0.0, 0.0, 0.0, 0.36 * k), 20)
+	_ellipse_fill(rc, rr + 1.5, rr + 1.5, Color(0.02, 0.04, 0.08, 0.96 * k), 22)
+	_ellipse_fill(rc, rr, rr, ColOr(Color(0.08, 0.18, 0.30) if not ch else Color(0.14, 0.38, 0.58), 0.96 * k), 22)
+	_ring(rc, rr - 0.5, 1.6, ColOr(Color(0.45, 0.90, 1.0), (0.98 if ch else 0.72) * k), 22)
 	if ch:
 		var prog: float = clampf(1.0 - float(p.recall_t) / 3.2, 0.0, 1.0)
-		draw_arc(rc, rr - 2.5, -PI * 0.5, -PI * 0.5 + TAU * prog, 18, Data.GOLD, 2.0)
-	Art.text(self, "B", Vector2(rc.x, rc.y - 4.0), ColOr(Color(0.75, 0.96, 1.0), k), 1, 1, true)
+		draw_arc(rc, rr - 2.4, -PI * 0.5, -PI * 0.5 + TAU * prog, 20, Data.GOLD, 2.0)
+	# Custom MLBB-style Recall logo: glowing portal ellipse + rising warp beacon arrow
+	var ic: Color = ColOr(Color(0.68, 0.96, 1.0), k)
+	var ic_hi: Color = ColOr(Color(1.0, 0.96, 0.72) if ch else Color(0.88, 0.99, 1.0), k)
+	var base_c := rc + Vector2(0.0, 5.0)
+	_ellipse_fill(base_c, 7.2, 2.6, ColOr(Color(0.26, 0.76, 1.0), 0.38 * k), 14)
+	var ring_pts := PackedVector2Array()
+	for i in range(15):
+		var a: float = TAU * float(i) / 14.0
+		ring_pts.append(base_c + Vector2(cos(a) * 7.2, sin(a) * 2.5))
+	draw_polyline(ring_pts, ic, 1.3)
+	# Flanking warp light pillars
+	draw_line(rc + Vector2(-4.5, 3.5), rc + Vector2(-4.5, -2.5), ColOr(ic, 0.65), 1.2)
+	draw_line(rc + Vector2(4.5, 3.5), rc + Vector2(4.5, -2.5), ColOr(ic, 0.65), 1.2)
+	# Central upward teleport arrow
+	draw_line(rc + Vector2(0.0, 4.0), rc + Vector2(0.0, -5.5), ic_hi, 2.0)
+	draw_colored_polygon(PackedVector2Array([rc + Vector2(0.0, -8.0), rc + Vector2(4.2, -3.2), rc + Vector2(-4.2, -3.2)]), ic_hi)
 
 
 # --- bottom-right: skills, sword, target helpers, cancel -------------------
@@ -944,52 +963,34 @@ func _draw_cancel_feedback(l: Dictionary) -> void:
 		Art.text(self, txt, Vector2(round(c.x), round(ly - 3.5)), ColOr(Data.GOLD, k), 1, 1, true)
 
 
-func _draw_aim_guide(vp: Vector2, l: Dictionary, p, live: bool) -> void:
+func _draw_aim_guide(_vp: Vector2, _l: Dictionary, p, live: bool) -> void:
 	if not live or p == null or not p.alive or game.aim_skill < 0:
 		return
 	var k: int = game.aim_skill
 	var sk: Dictionary = Data.HEROES[p.kind].skills[k]
-	var st: String = str(sk.type)
-	var col: Color = sk.color
-	# free-aim drag line (touch): from the skill button to the finger
-	if game.aim_manual and game.aim_touch >= 0:
-		var bpos: Vector2 = game.aim_btn_pos
-		var tip: Vector2 = game.aim_cursor
-		var d: Vector2 = tip - bpos
-		draw_line(bpos, tip, Color(0.02, 0.03, 0.06, 0.62), 4.0)
-		draw_line(bpos, tip, ColOr(col.lightened(0.22), 0.92), 2.0)
-		draw_circle(tip, 7.0, Color(0.03, 0.05, 0.09, 0.82))
-		_ring(tip, 7.0, 2.0, col.lightened(0.32), 18)
-		if d.length() > 8.0:
-			var dn: Vector2 = d.normalized()
-			var pp: Vector2 = Vector2(-dn.y, dn.x)
-			draw_colored_polygon(PackedVector2Array([tip + dn * 6.0, tip + dn * 0.5 + pp * 4.2, tip + dn * 0.5 - pp * 4.2]), col.lightened(0.45))
-	# bottom-centre status pill
-	var text: String = ""
-	var tcol: Color = Data.UI_TEXT
-	var border_col: Color = col
-	var assisting: bool = game.assist_target != null and not game.aim_manual and not game.aim_manual_mouse and st != "self_aoe" and st != "heal"
-	if st == "self_aoe" or st == "heal":
-		text = "SELF CAST - %s" % str(sk.name)
-		tcol = col.lightened(0.35)
-	elif assisting:
-		text = "AUTO-AIM: %s" % game._unit_label(game.assist_target)
-		tcol = Data.GOLD
-		border_col = Data.GOLD
-	elif game.aim_manual or game.aim_manual_mouse:
-		text = "FREE AIM - %s" % str(sk.name)
-		tcol = col.lightened(0.34)
-	else:
-		text = "NO TARGET - %s" % str(sk.name)
-		tcol = col.lightened(0.3)
-	var tw: float = float(Art.text_width(text, 1))
-	var bcx: float = round(float(l.bottom_cx))
-	var cy: float = round(vp.y - 26.0)
-	_pill(Vector2(bcx, cy), tw + 20.0, 13.0, Color(0.04, 0.065, 0.115, 0.92), ColOr(border_col, 0.85))
-	if assisting:
-		var dx: float = round(bcx - tw * 0.5 - 7.0)
-		draw_colored_polygon(PackedVector2Array([Vector2(dx, cy - 2.5), Vector2(dx + 2.5, cy), Vector2(dx, cy + 2.5), Vector2(dx - 2.5, cy)]), Data.GOLD)
-	Art.text(self, text, Vector2(bcx, cy - 3.5), tcol, 1, 1, true)
+	var hover: bool = game._cancel_hovered()
+	var col: Color = Data.DANGER if hover else Color(0.32, 0.82, 1.0).lerp(sk.color, 0.3)
+	var hi: Color = Color(1.0, 0.62, 0.54) if hover else col.lightened(0.42)
+	# MLBB-style translucent radial aim wheel around the active skill button
+	var bpos: Vector2 = game.aim_btn_pos
+	var wheel_r: float = 42.0
+	draw_circle(bpos, wheel_r, Color(col.r * 0.2, col.g * 0.25, col.b * 0.32, 0.34))
+	_ring(bpos, wheel_r, 1.8, ColOr(hi, 0.72), 32)
+	_ring(bpos, wheel_r - 5.0, 1.0, ColOr(col, 0.28), 28)
+	if game.aim_touch >= 0:
+		var d: Vector2 = game.aim_cursor - bpos
+		var clamped: Vector2 = d.limit_length(wheel_r - 4.0)
+		var knob: Vector2 = bpos + clamped
+		if clamped.length() > 4.0:
+			draw_line(bpos, knob, ColOr(hi, 0.55), 3.0)
+			var dn: Vector2 = clamped.normalized()
+			var pp := Vector2(-dn.y, dn.x)
+			var tip_p: Vector2 = bpos + dn * (wheel_r + 3.0)
+			draw_colored_polygon(PackedVector2Array([tip_p + dn * 4.5, tip_p - dn * 2.0 + pp * 4.5, tip_p - dn * 2.0 - pp * 4.5]), hi)
+		draw_circle(knob, 9.5, Color(0.03, 0.05, 0.09, 0.75))
+		draw_circle(knob, 7.8, ColOr(col, 0.88))
+		_ring(knob, 8.2, 1.6, hi, 18)
+		draw_circle(knob, 3.0, Color(1.0, 1.0, 1.0, 0.85))
 
 
 func _draw_pref_banner(vp: Vector2, l: Dictionary, p) -> void:

@@ -1426,12 +1426,22 @@ func _update_heroes(dt: float) -> void:
 			else:
 				h.recall_t = maxf(0.0, float(h.recall_t) - dt)
 				if float(h.recall_t) <= 0.0:
+					var old_p: Vector2 = h.pos
+					# Flashy departure beam & burst at previous spot
+					_add_fx({"type": "recall_beam", "pos": old_p, "color": Color(0.35, 0.90, 1.0), "t": 0.0, "dur": 0.42})
+					_add_fx({"type": "ring", "pos": old_p, "color": Data.GOLD, "t": 0.0, "dur": 0.45, "r0": 6.0, "r1": 42.0, "w": 2.6})
+					_add_fx({"type": "burst", "pos": old_p + Vector2(0.0, -8.0), "color": Color(0.55, 0.96, 1.0), "t": 0.0, "dur": 0.55, "n": 18, "spd": 68.0, "seed": float(h.id) + time, "size": 2.0, "up": true})
 					h.pos = h.fountain
 					h.hp = minf(float(h.max_hp), float(h.hp) + float(h.max_hp) * 0.25)
-					_add_fx({"type": "ring", "pos": h.pos, "color": Color(0.38, 0.88, 1.0), "t": 0.0, "dur": 0.5, "r0": 6.0, "r1": 34.0, "w": 2.2})
-					_add_ftext(h.pos + Vector2(0.0, -36.0), "RECALLED!", Color(0.45, 0.92, 1.0), 0.95, 1)
-					if h.is_player and sfx != null:
-						sfx.play("level_up", -8.0, 1.15)
+					# Flashy arrival skybeam & golden shockwave at fountain
+					_add_fx({"type": "recall_beam", "pos": h.pos, "color": Data.GOLD, "t": 0.0, "dur": 0.50})
+					_add_fx({"type": "ring", "pos": h.pos, "color": Color(0.38, 0.92, 1.0), "t": 0.0, "dur": 0.55, "r0": 6.0, "r1": 48.0, "w": 2.8})
+					_add_fx({"type": "burst", "pos": h.pos + Vector2(0.0, -10.0), "color": Data.GOLD, "t": 0.0, "dur": 0.60, "n": 20, "spd": 75.0, "seed": float(h.id) + time + 7.0, "size": 2.2, "up": true})
+					_add_ftext(h.pos + Vector2(0.0, -40.0), "RECALLED!", Data.GOLD, 1.0, 1)
+					if h.is_player:
+						shake = maxf(shake, 1.8)
+						if sfx != null:
+							sfx.play("multi_kill", -7.0, 1.15)
 		if h.moving:
 			var ib: Dictionary = Data.hero_item_bonuses(h.items)
 			var wmult: float = 1.15 if float(h.get("warden_buff_t", 0.0)) > 0.0 else 1.0

@@ -288,10 +288,12 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	var src := Rect2(float(frame) * 48.0, float(row) * 48.0, 48.0, 48.0)
 	var sz := 48.0
 	var pos := Vector2(h.pos.x - sz * 0.5 + lunge.x, h.pos.y - 43.0 + bob + lunge.y)
-	if float(h.get("recall_t", 0.0)) > 0.0:
-		var rp: float = clampf(1.0 - float(h.recall_t) / 3.2, 0.0, 1.0)
-		_dashed_circle(ci, h.pos, 19.0, Color(0.35, 0.88, 1.0, 0.85), 1.8, 12, 0.6, float(g.time) * 1.4)
-		ci.draw_arc(h.pos, 15.0, -PI * 0.5, -PI * 0.5 + TAU * rp, 24, Color(0.65, 0.96, 1.0, 0.95), 2.2)
+	var recalling: bool = float(h.get("recall_t", 0.0)) > 0.0
+	var rec_rp: float = clampf(1.0 - float(h.get("recall_t", 0.0)) / 3.2, 0.0, 1.0) if recalling else 0.0
+	if recalling:
+		_draw_recall_floor(ci, h.pos, rec_rp, float(g.time))
+		if rec_rp > 0.72:
+			pos.y -= (rec_rp - 0.72) / 0.28 * 7.0
 	if h.slow_t > 0.0:
 		var fc := Color(0.55, 0.82, 1.0, 0.55)
 		_draw_ring_px(ci, h.pos, 13.0, 1.5, fc, 14)
@@ -302,6 +304,8 @@ static func _draw_hero(ci: CanvasItem, h, g) -> void:
 	if h.hit_flash_t > 0.0:
 		var m := Color(1.45, 1.45, 1.45, 0.85 * alpha)
 		ci.draw_texture_rect_region(tex, _flip_rect(pos, sz, sz, int(h.face_sign)), src, m)
+	if recalling:
+		_draw_recall_overlay(ci, h.pos, rec_rp, float(g.time))
 
 
 static func _draw_minion(ci: CanvasItem, m) -> void:
@@ -427,6 +431,13 @@ static func _draw_overhead_fx(ci: CanvasItem, g) -> void:
 					var a: float = PI * 0.25 + float(i) * PI * 0.5
 					var d: Vector2 = Vector2(cos(a), sin(a)) * r * 0.8
 					ci.draw_rect(Rect2(round(f.pos.x + d.x) - 1.0, round(f.pos.y + d.y) - 1.0, 2.0, 2.0), cd, true)
+			"recall_beam":
+				var rb_c: Color = f.color
+				var bw: float = (18.0 + 10.0 * (1.0 - p)) * (1.0 - p * 0.65)
+				var bh: float = 135.0
+				ci.draw_rect(Rect2(f.pos.x - bw, f.pos.y - bh, bw * 2.0, bh), Color(rb_c.r, rb_c.g, rb_c.b, (1.0 - p) * 0.34), true)
+				ci.draw_rect(Rect2(f.pos.x - bw * 0.45, f.pos.y - bh, bw * 0.9, bh), Color(1.0, 0.98, 0.86, (1.0 - p) * 0.68), true)
+				_ellipse(ci, f.pos, bw * 1.4, bw * 0.55, Color(rb_c.r, rb_c.g, rb_c.b, (1.0 - p) * 0.5), 18)
 			"cast":
 				var c2: Color = f.color
 				c2.a = (1.0 - p) * 0.9
@@ -594,121 +605,98 @@ static func _draw_aim(ci: CanvasItem, g) -> void:
 	var h = g.player
 	var k: int = g.aim_skill
 	var sk: Dictionary = Data.HEROES[h.kind].skills[k]
-	# Assisted aim resolves the direction / landing point against the tracked
-	# enemy (with movement lead); free aim uses the raw drag vector.
 	var sol: Dictionary = g._compute_aim(k, g.aim_vec)
 	var dir: Vector2 = sol.dir
 	var tp: Vector2 = sol.tp
-	var col: Color = sk.color
+	var cancel_hover: bool = g._cancel_hovered()
+	var col: Color = Data.DANGER if cancel_hover else Color(0.28, 0.78, 1.0).lerp(sk.color, 0.35)
+	var hi: Color = Color(1.0, 0.58, 0.52) if cancel_hover else col.lightened(0.45)
 	var stype: String = sk.type
-	# Target reticle while auto-aim has a lock (never shown during free aim).
-	if g.assist_target != null and not g.aim_manual and not g.aim_manual_mouse and (stype == "line" or stype == "dash" or stype == "slash" or stype == "aoe"):
+	# MLBB-style outer max-range circle centered on the hero
+	var max_r: float = float(sk.get("range", 0.0))
+	if stype == "slash":
+		max_r += float(h.radius)
+	elif stype == "self_aoe" or stype == "heal":
+		max_r = float(sk.get("radius", 60.0))
+	if max_r > 8.0 and stype != "self_aoe" and stype != "heal":
+		_ellipse(ci, h.pos, max_r, max_r, Color(col.r, col.g, col.b, 0.075), 36)
+		_draw_ring_px(ci, h.pos, max_r, 1.4, Color(hi.r, hi.g, hi.b, 0.52), 36)
+		_dashed_circle(ci, h.pos, max_r - 2.5, Color(col.r, col.g, col.b, 0.28), 1.0, 28, 0.5, g.time * 0.12)
+	# Target lock reticle while auto-aim has a lock
+	if not cancel_hover and g.assist_target != null and not g.aim_manual and not g.aim_manual_mouse and (stype == "line" or stype == "dash" or stype == "slash" or stype == "aoe"):
 		var tgt = g.assist_target
 		if tgt != null and tgt.alive:
 			var tc0: Vector2 = tgt.pos + g._aim_offset(tgt)
 			var pulse: float = 0.5 + 0.5 * sin(g.time * 9.0)
-			var rr: float = float(tgt.radius) + 11.0 + pulse * 2.0
-			var rot: float = g.time * 1.6
-			ci.draw_arc(tc0, rr, 0.0, TAU, 26, Color(0.03, 0.05, 0.09, 0.55), 4.0)
+			var rr: float = float(tgt.radius) + 10.0 + pulse * 1.8
+			var rot: float = g.time * 1.8
 			for i in range(4):
-				var a0: float = rot + float(i) * PI * 0.5 - 0.42
-				ci.draw_arc(tc0, rr, a0, a0 + 0.84, 7, Color(0.03, 0.05, 0.09, 0.85), 4.5)
-				ci.draw_arc(tc0, rr, a0 + 0.06, a0 + 0.78, 7, Color(1.0, 0.9, 0.5, 0.98), 2.0)
-			# small diamond ticks at the cardinals
-			var tick_col := Color(1.0, 0.86, 0.4, 0.9)
-			for i in range(4):
-				var a1: float = -rot * 0.5 + float(i) * PI * 0.5
-				var dv: Vector2 = Vector2(cos(a1), sin(a1))
-				ci.draw_line(tc0 + dv * (rr + 2.0), tc0 + dv * (rr + 5.0), tick_col, 1.5)
-			# predicted lead point (only when the target is actually moving)
-			var sp: Vector2 = g._assist_predicted_point(k, tgt)
-			if sp.distance_to(tgt.pos) > 4.0:
-				var pc: Vector2 = sp + g._aim_offset(tgt)
-				var dcol := Color(1.0, 0.9, 0.5, 0.95)
-				ci.draw_colored_polygon(PackedVector2Array([pc + Vector2(0, -4), pc + Vector2(4, 0), pc + Vector2(0, 4), pc + Vector2(-4, 0)]), Color(0.03, 0.05, 0.09, 0.75))
-				ci.draw_polyline(PackedVector2Array([pc + Vector2(0, -3.5), pc + Vector2(3.5, 0), pc + Vector2(0, 3.5), pc + Vector2(-3.5, 0), pc + Vector2(0, -3.5)]), dcol, 1.25)
-	if stype == "line":
+				var a0: float = rot + float(i) * PI * 0.5 - 0.38
+				ci.draw_arc(tc0, rr, a0, a0 + 0.76, 7, Color(1.0, 0.88, 0.38, 0.95), 2.0)
+	if stype == "line" or stype == "dash":
 		var length: float = float(sk.range)
 		var half_w: float = float(sk.width) * 0.5
 		var endp: Vector2 = h.pos + dir * length
 		var perp := Vector2(-dir.y, dir.x)
+		# Outer soft beam + brighter inner core beam (MLBB linear indicator)
 		var poly := PackedVector2Array([h.pos + perp * half_w, endp + perp * half_w, endp - perp * half_w, h.pos - perp * half_w])
-		var fill := col
-		fill.a = 0.2
-		ci.draw_colored_polygon(poly, fill)
-		var edge := col.lightened(0.35)
-		edge.a = 0.9
-		ci.draw_polyline(PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]]), edge, 1.5)
-		# moving chevrons
+		ci.draw_colored_polygon(poly, Color(col.r, col.g, col.b, 0.18))
+		var core_w: float = half_w * 0.45
+		var poly_c := PackedVector2Array([h.pos + perp * core_w, endp + perp * core_w, endp - perp * core_w, h.pos - perp * core_w])
+		ci.draw_colored_polygon(poly_c, Color(hi.r, hi.g, hi.b, 0.14))
+		# Crisp glowing side rails
+		ci.draw_line(poly[0], poly[1], Color(hi.r, hi.g, hi.b, 0.85), 1.5)
+		ci.draw_line(poly[3], poly[2], Color(hi.r, hi.g, hi.b, 0.85), 1.5)
+		# Smoothly scrolling forward chevrons
 		for i in range(4):
-			var d: float = fmod(g.time * 160.0 + float(i) * length * 0.25, length)
+			var d: float = fmod(g.time * 135.0 + float(i) * length * 0.25, maxf(1.0, length - 8.0))
 			var cpos: Vector2 = h.pos + dir * d
-			var cc := col.lightened(0.6)
-			cc.a = 0.8 * (1.0 - d / length) + 0.15
-			ci.draw_line(cpos + perp * (half_w * 0.6), cpos + dir * 5.0, cc, 1.5)
-			ci.draw_line(cpos - perp * (half_w * 0.6), cpos + dir * 5.0, cc, 1.5)
-		# arrowhead at the end
-		ci.draw_colored_polygon(PackedVector2Array([endp + dir * 6.0, endp + perp * 6.0, endp - perp * 6.0]), edge)
-	elif stype == "dash":
-		var endd: Vector2 = h.pos + dir * float(sk.range)
-		var perp2 := Vector2(-dir.y, dir.x)
-		var hw: float = float(sk.width) * 0.5
-		var poly2 := PackedVector2Array([h.pos + perp2 * hw * 0.6, endd + perp2 * hw, endd - perp2 * hw, h.pos - perp2 * hw * 0.6])
-		var fill2 := col
-		fill2.a = 0.22
-		ci.draw_colored_polygon(poly2, fill2)
-		var edge2 := col.lightened(0.4)
-		edge2.a = 0.95
-		ci.draw_polyline(PackedVector2Array([poly2[0], poly2[1], poly2[2], poly2[3], poly2[0]]), edge2, 1.5)
-		ci.draw_colored_polygon(PackedVector2Array([endd + dir * 8.0, endd + perp2 * 7.0, endd - perp2 * 7.0]), edge2)
-		for i in range(3):
-			var d2: float = float(sk.range) * (float(i) + 0.5 + fmod(g.time * 1.5, 0.5)) / 3.0
-			var cp: Vector2 = h.pos + dir * minf(d2, float(sk.range))
-			ci.draw_line(cp + perp2 * hw * 0.7, cp + dir * 5.0, edge2, 1.5)
-			ci.draw_line(cp - perp2 * hw * 0.7, cp + dir * 5.0, edge2, 1.5)
+			var fade: float = sin(clampf(d / maxf(1.0, length), 0.0, 1.0) * PI)
+			var cc := Color(hi.r, hi.g, hi.b, 0.85 * fade)
+			ci.draw_line(cpos + perp * (half_w * 0.65), cpos + dir * 6.0, cc, 1.6)
+			ci.draw_line(cpos - perp * (half_w * 0.65), cpos + dir * 6.0, cc, 1.6)
+		# Glowing arrowhead at the tip
+		var tip_poly := PackedVector2Array([endp + dir * 9.0, endp + perp * (half_w + 3.0), endp + dir * 2.0, endp - perp * (half_w + 3.0)])
+		ci.draw_colored_polygon(tip_poly, Color(hi.r, hi.g, hi.b, 0.92))
+		# For dash skills, show exact walkable landing ring (including wall-leap spot)
+		if stype == "dash":
+			var land: Vector2 = h.pos
+			var dist_p: float = 0.0
+			while dist_p + 4.0 <= length:
+				var probe: Vector2 = h.pos + dir * (dist_p + 4.0)
+				if probe.x < Data.WALK_X_MIN + float(h.radius) or probe.x > Data.WALK_X_MAX - float(h.radius) or probe.y < Data.WALK_Y_MIN + float(h.radius) or probe.y > Data.WALK_Y_MAX - float(h.radius):
+					break
+				dist_p += 4.0
+				if g._is_walkable(probe, float(h.radius)):
+					land = probe
+			_ellipse(ci, land, float(h.radius) * 0.9, float(h.radius) * 0.9, Color(hi.r, hi.g, hi.b, 0.22), 18)
+			_draw_ring_px(ci, land, float(h.radius), 1.6, Color(hi.r, hi.g, hi.b, 0.92), 18)
 	elif stype == "slash":
 		var a0: float = dir.angle() - deg_to_rad(float(sk.arc) * 0.5)
 		var a1: float = dir.angle() + deg_to_rad(float(sk.arc) * 0.5)
 		var rad: float = float(sk.range) + float(h.radius)
 		var pts := PackedVector2Array([h.pos])
-		for i in range(13):
-			var a: float = lerpf(a0, a1, float(i) / 12.0)
+		for i in range(15):
+			var a: float = lerpf(a0, a1, float(i) / 14.0)
 			pts.append(h.pos + Vector2(cos(a), sin(a)) * rad)
-		var f3 := col
-		f3.a = 0.2
-		ci.draw_colored_polygon(pts, f3)
-		var e3 := col.lightened(0.4)
-		e3.a = 0.9
-		ci.draw_polyline(_arc_points(h.pos, rad, a0, a1, 12), e3, 2.0)
-		ci.draw_line(h.pos, h.pos + Vector2(cos(a0), sin(a0)) * rad, e3, 1.0)
-		ci.draw_line(h.pos, h.pos + Vector2(cos(a1), sin(a1)) * rad, e3, 1.0)
+		ci.draw_colored_polygon(pts, Color(col.r, col.g, col.b, 0.20))
+		var pulse_r: float = rad * (0.4 + 0.6 * fmod(g.time * 1.4, 1.0))
+		ci.draw_polyline(_arc_points(h.pos, pulse_r, a0, a1, 12), Color(hi.r, hi.g, hi.b, 0.45), 1.4)
+		ci.draw_polyline(_arc_points(h.pos, rad, a0, a1, 14), Color(hi.r, hi.g, hi.b, 0.95), 2.2)
+		ci.draw_line(h.pos, h.pos + Vector2(cos(a0), sin(a0)) * rad, Color(hi.r, hi.g, hi.b, 0.78), 1.4)
+		ci.draw_line(h.pos, h.pos + Vector2(cos(a1), sin(a1)) * rad, Color(hi.r, hi.g, hi.b, 0.78), 1.4)
 	elif stype == "aoe":
 		var rad2: float = float(sk.radius)
-		var f4 := col
-		f4.a = 0.2
-		_ellipse(ci, tp, rad2, rad2, f4, 22)
-		var e4 := col.lightened(0.35)
-		e4.a = 0.95
-		_draw_ring_px(ci, tp, rad2, 2.0, e4, 22)
-		# tether from hero to target
-		var tc := col
-		tc.a = 0.45
-		ci.draw_line(h.pos, tp, tc, 1.0)
-		ci.draw_line(tp - Vector2(4, 0), tp + Vector2(4, 0), e4, 1.5)
-		ci.draw_line(tp - Vector2(0, 4), tp + Vector2(0, 4), e4, 1.5)
+		_ellipse(ci, tp, rad2, rad2, Color(col.r, col.g, col.b, 0.22), 26)
+		_draw_ring_px(ci, tp, rad2, 2.0, Color(hi.r, hi.g, hi.b, 0.95), 26)
+		_dashed_circle(ci, tp, rad2 * 0.65, Color(hi.r, hi.g, hi.b, 0.45), 1.2, 12, 0.5, g.time * 0.6)
+		ci.draw_line(tp - Vector2(5, 0), tp + Vector2(5, 0), Color(hi.r, hi.g, hi.b, 0.95), 1.5)
+		ci.draw_line(tp - Vector2(0, 5), tp + Vector2(0, 5), Color(hi.r, hi.g, hi.b, 0.95), 1.5)
 	elif stype == "self_aoe" or stype == "heal":
 		var rad3: float = float(sk.radius)
-		var f5 := col
-		f5.a = 0.18
-		_ellipse(ci, h.pos, rad3, rad3, f5, 24)
-		var e5 := col.lightened(0.35)
-		e5.a = 0.9
-		_draw_ring_px(ci, h.pos, rad3, 2.0, e5, 24)
-		# friendly / enemy tick marks around the ring
-		for i in range(8):
-			var a5: float = TAU * float(i) / 8.0 + g.time
-			var d5: Vector2 = Vector2(cos(a5), sin(a5))
-			ci.draw_line(h.pos + d5 * (rad3 - 4.0), h.pos + d5 * (rad3 + 2.0), e5, 1.5)
+		_ellipse(ci, h.pos, rad3, rad3, Color(col.r, col.g, col.b, 0.18), 28)
+		_draw_ring_px(ci, h.pos, rad3, 2.0, Color(hi.r, hi.g, hi.b, 0.95), 28)
+		_dashed_circle(ci, h.pos, rad3 - 4.0, Color(hi.r, hi.g, hi.b, 0.55), 1.2, 16, 0.5, g.time * 0.5)
 
 
 static func _arc_points(c: Vector2, r: float, a0: float, a1: float, n: int) -> PackedVector2Array:
@@ -854,3 +842,65 @@ static func _draw_camp(ci: CanvasItem, c: Dictionary, g) -> void:
 		# Glowing eyes
 		ci.draw_rect(Rect2(round(body_c.x - 5.0), round(body_c.y - 3.0), 3.0, 3.0), acc, true)
 		ci.draw_rect(Rect2(round(body_c.x + 2.0), round(body_c.y - 3.0), 3.0, 3.0), acc, true)
+
+
+static func _draw_recall_floor(ci: CanvasItem, p: Vector2, rp: float, t: float) -> void:
+	var surge: float = clampf((rp - 0.72) / 0.28, 0.0, 1.0)
+	var cyan := Color(0.28, 0.88, 1.0)
+	var gold := Data.GOLD
+	# Soft glowing arcane floor disc
+	_ellipse(ci, p, 24.0 + surge * 5.0, 12.0 + surge * 2.5, Color(cyan.r, cyan.g, cyan.b, 0.20 + 0.18 * surge), 24)
+	_ellipse(ci, p, 16.0, 8.0, Color(gold.r, gold.g, gold.b, 0.16 + 0.22 * surge), 20)
+	# Counter-rotating 6-point magic star (two triangles in isometric perspective)
+	for tri_i in range(2):
+		var rot: float = t * (2.2 if tri_i == 0 else -1.8) + float(tri_i) * PI / 3.0
+		var tpts := PackedVector2Array()
+		for v in range(4):
+			var a: float = rot + float(v % 3) * TAU / 3.0
+			tpts.append(p + Vector2(cos(a) * 20.0, sin(a) * 10.0))
+		var sc: Color = gold if tri_i == 1 else cyan.lightened(0.25)
+		ci.draw_polyline(tpts, Color(sc.r, sc.g, sc.b, 0.78 + 0.2 * surge), 1.4)
+	# Outer spinning rune ring + 6 orbiting diamond sigils
+	var ring_pts := PackedVector2Array()
+	for i in range(25):
+		var a: float = TAU * float(i) / 24.0
+		ring_pts.append(p + Vector2(cos(a) * 24.0, sin(a) * 12.0))
+	ci.draw_polyline(ring_pts, Color(cyan.r, cyan.g, cyan.b, 0.85), 1.6)
+	for i in range(6):
+		var a2: float = t * 2.8 + float(i) * TAU / 6.0
+		var sp: Vector2 = p + Vector2(cos(a2) * 24.0, sin(a2) * 12.0)
+		var d_col: Color = gold if i % 2 == 0 else Color(0.85, 0.98, 1.0)
+		ci.draw_colored_polygon(PackedVector2Array([sp + Vector2(0, -2.6), sp + Vector2(2.6, 0), sp + Vector2(0, 2.6), sp + Vector2(-2.6, 0)]), d_col)
+	# Golden progress sweep arc
+	var segs: int = maxi(2, int(24.0 * rp))
+	var arc_pts := PackedVector2Array()
+	for i in range(segs + 1):
+		var a3: float = -PI * 0.5 + TAU * rp * float(i) / float(segs)
+		arc_pts.append(p + Vector2(cos(a3) * 26.5, sin(a3) * 13.2))
+	ci.draw_polyline(arc_pts, Color(gold.r, gold.g, gold.b, 0.95), 2.2)
+
+
+static func _draw_recall_overlay(ci: CanvasItem, p: Vector2, rp: float, t: float) -> void:
+	var surge: float = clampf((rp - 0.72) / 0.28, 0.0, 1.0)
+	var cyan := Color(0.32, 0.92, 1.0)
+	var gold := Data.GOLD
+	# Rising translucent warp pillar enveloping the hero
+	var beam_h: float = 54.0 + rp * 48.0 + surge * 36.0
+	var beam_w: float = 16.0 - surge * 5.0
+	ci.draw_rect(Rect2(p.x - beam_w, p.y - beam_h, beam_w * 2.0, beam_h), Color(cyan.r, cyan.g, cyan.b, 0.12 + 0.18 * rp), true)
+	ci.draw_rect(Rect2(p.x - beam_w * 0.42, p.y - beam_h, beam_w * 0.84, beam_h), Color(1.0, 0.96, 0.78, 0.10 + 0.28 * surge), true)
+	# Vertical shimmering light streaks
+	for i in range(4):
+		var sx: float = p.x + sin(t * 3.5 + float(i) * 1.57) * 15.0
+		var sy0: float = p.y - fmod(t * 58.0 + float(i) * 22.0, beam_h)
+		var sc: Color = gold if i % 2 == 0 else Color(0.75, 0.98, 1.0)
+		ci.draw_line(Vector2(sx, sy0), Vector2(sx, sy0 - 11.0), Color(sc.r, sc.g, sc.b, 0.78), 1.4)
+	# 10 spiraling upward starlight motes
+	for i in range(10):
+		var phase: float = fmod(t * 1.15 + float(i) * 0.1, 1.0)
+		var ang: float = t * 5.0 + float(i) * 0.628
+		var rad: float = lerpf(21.0, 6.0, phase)
+		var mp := Vector2(p.x + cos(ang) * rad, p.y - phase * (58.0 + rp * 26.0) + sin(ang) * 4.5)
+		var sz: float = 2.6 if i % 3 == 0 else 1.8
+		var mc: Color = gold if i % 2 == 0 else Color(0.72, 0.98, 1.0)
+		ci.draw_rect(Rect2(round(mp.x - sz * 0.5), round(mp.y - sz * 0.5), sz, sz), Color(mc.r, mc.g, mc.b, (1.0 - phase) * 0.95), true)
