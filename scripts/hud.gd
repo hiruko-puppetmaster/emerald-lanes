@@ -208,6 +208,7 @@ func _draw_play_hud(vp: Vector2, l: Dictionary, live: bool) -> void:
 		_draw_vignette(vp, p)
 	_draw_joystick(l, p, live)
 	_draw_recall_btn(l, p, live)
+	_draw_heal_btn(l)
 	_draw_skill_buttons(l, p, live)
 	_draw_attack_button(l, p, live)
 	_draw_helper_buttons(l, p, live)
@@ -668,6 +669,16 @@ func _draw_joystick(l: Dictionary, p, live: bool) -> void:
 
 
 
+func _draw_heal_btn(l: Dictionary) -> void:
+	var c: Vector2 = l.heal
+	var r: float = l.recall_r
+	var col := Color(0.4, 1.0, 0.5) if game.heal_cd <= 0.0 else Color(0.45, 0.5, 0.5)
+	draw_circle(c, r, Color(0.04, 0.1, 0.12, 0.85))
+	draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * (1.0 - game.heal_cd / 45.0), 24, col, 2.0)
+	draw_rect(Rect2(c.x - 2.0, c.y - 6.0, 4.0, 12.0), col)
+	draw_rect(Rect2(c.x - 6.0, c.y - 2.0, 12.0, 4.0), col)
+
+
 func _draw_recall_btn(l: Dictionary, p, live: bool) -> void:
 	if p == null or not live or game.debug_autoplay:
 		return
@@ -1002,7 +1013,7 @@ func _draw_pref_banner(vp: Vector2, l: Dictionary, p) -> void:
 	var label: String = "NEXT HIT: HERO" if pref == 1 else "NEXT HIT: STRUCTURE"
 	var tw: float = float(Art.text_width(label, 1))
 	var cx: float = round(float(l.bottom_cx))
-	var cy: float = round(vp.y - 11.0)
+	var cy: float = round(vp.y - 46.0)
 	var pulse: float = 0.5 + 0.5 * sin(game.menu_t * 6.0)
 	_pill(Vector2(cx, cy), tw + 18.0, 12.0, Color(0.17, 0.125, 0.04, 0.92), ColOr(Data.GOLD, 0.7 + 0.3 * pulse))
 	var dx: float = round(cx - tw * 0.5 - 7.0)
@@ -1023,7 +1034,7 @@ func _draw_tutorial(vp: Vector2, l: Dictionary, p) -> void:
 	for s in lines:
 		maxw = maxi(maxw, Art.text_width(str(s), 1))
 	var cx: float = round(float(l.bottom_cx))
-	var top: float = round(vp.y - 72.0)
+	var top: float = round(vp.y - 102.0)
 	var bw: float = float(maxw) + 18.0
 	draw_rect(Rect2(cx - bw * 0.5, top, bw, 48.0), Color(0.03, 0.05, 0.09, 0.6 * a), true)
 	draw_rect(Rect2(cx - bw * 0.5, top, bw, 48.0), ColOr(Data.GOLD, 0.28 * a), false, 1.0)

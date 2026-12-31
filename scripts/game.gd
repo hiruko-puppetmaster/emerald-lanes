@@ -35,6 +35,7 @@ var time := 0.0
 var wave_index := 0
 var wave_timer := 0.0
 var speed_boost_announced := false
+var heal_cd := 0.0
 var next_id := 1
 
 var heroes: Array = []
@@ -255,6 +256,7 @@ func _reset_match() -> void:
 	wave_index = 0
 	wave_timer = Data.FIRST_WAVE_DELAY
 	speed_boost_announced = false
+	heal_cd = 0.0
 	_super_announce_w = 0
 	next_id = 1
 	heroes.clear()
@@ -449,6 +451,7 @@ func _update_ambient(dt: float) -> void:
 
 
 func _update_match(dt: float) -> void:
+	heal_cd = maxf(0.0, heal_cd - dt)
 	time += dt
 	if not speed_boost_announced and time >= 60.0:
 		# Call of Charging: minions begin gaining movement speed every minute.
@@ -583,6 +586,9 @@ func _touch_down(idx: int, pos: Vector2) -> void:
 						_cancel_aim()
 				return
 			if _hit_cancel(l, pos):
+				return
+			if pos.distance_to(l.heal) <= float(l.recall_r) + 3.0:
+				_use_heal()
 				return
 			if pos.distance_to(l.helmet) <= float(l.helmet_r) + 4.0:
 				_toggle_attack_pref(1)
@@ -1026,6 +1032,8 @@ func _key_down(key: int) -> void:
 		KEY_E:
 			if state == State.PLAYING:
 				_toggle_attack_pref(2)
+		KEY_H:
+			_use_heal()
 		KEY_T:
 			if state == State.PLAYING:
 				_toggle_auto_level()
@@ -2324,6 +2332,10 @@ func _kill_entity(victim, killer) -> void:
 			var shut_bonus: int = 80 if prev_streak >= 3 else 0
 			var bounty: int = 110 + 25 * int(victim.level) + shut_bonus
 			credit.gold += bounty
+			if team_kills[0] + team_kills[1] == 1:
+				_add_message("FIRST BLOOD!", Data.DANGER, 3.0)
+				if sfx != null:
+					sfx.play("multi_kill", -6.0, 0.9)
 			if shut_bonus > 0:
 				_add_message("SHUTDOWN! +%dG" % shut_bonus, Data.GOLD, 2.4)
 			if int(credit.multi_kill) == 2:
@@ -2353,10 +2365,10 @@ func _kill_entity(victim, killer) -> void:
 			var by_txt: String = " BY %s %s" % [Data.TEAM_NAMES[credit.team], credit.name] if credit != null else ""
 			_add_message("YOU WERE SLAIN%s!" % by_txt, Data.DANGER, 2.4)
 		elif credit != null and credit.is_player:
-			_add_message("YOU SLAIN %s %s!" % [Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
+			_add_message("YOU SLEW %s %s!" % [Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
 		else:
 			var kname: String = "%s %s" % [Data.TEAM_NAMES[kteam], credit.name] if credit != null else "%s TEAM" % Data.TEAM_NAMES[kteam]
-			_add_message("%s SLAIN %s %s!" % [kname, Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
+			_add_message("%s SLEW %s %s!" % [kname, Data.TEAM_NAMES[victim.team], victim.name], Data.TEAM_LIGHT[kteam], 2.6)
 		_add_fx({"type": "burst", "pos": victim.pos + Vector2(0.0, -8.0), "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.5, "n": 14, "spd": 80.0, "seed": float(victim.id), "size": 2.0})
 		_add_fx({"type": "ring", "pos": victim.pos, "color": Data.TEAM_COLOR[victim.team], "t": 0.0, "dur": 0.4, "r0": 4.0, "r1": 34.0, "w": 2.0})
 		if victim.is_player:
@@ -2527,6 +2539,17 @@ func _upgrade_skill(k: int) -> bool:
 	skill_flash[k] = 0.3
 	_add_ftext(player.pos + Vector2(0.0, -34.0), _upgrade_denial(player, k), Data.UI_DIM, 0.85, 1)
 	return false
+
+
+## Battle spell: restore 30% HP, 45 s cooldown.
+func _use_heal() -> void:
+	if state != State.PLAYING or player == null or not player.alive or debug_autoplay:
+		return
+	if heal_cd > 0.0 or float(player.hp) >= float(player.max_hp):
+		return
+	player.hp = minf(float(player.max_hp), float(player.hp) + float(player.max_hp) * 0.3)
+	heal_cd = 45.0
+	_add_ftext(player.pos + Vector2(0.0, -34.0), "HEAL", Color(0.4, 1.0, 0.5), 0.9, 1)
 
 
 func _toggle_auto_level() -> void:
@@ -3102,7 +3125,7 @@ func _bot_use_skills(h, foe) -> bool:
 					return true
 		elif stype == "aoe":
 			if d <= float(sk.range) + float(sk.radius) * 0.35:
-				var tp: Vector2 = foe.pos + foe.facing * minf(26.0, d * 0.3)
+				var tp: Vector2 = foe.pos + foe.get("facing", Vector2.ZERO) * minf(26.0, d * 0.3)
 				if _cast_skill(h, k, dir, tp):
 					return true
 		elif stype == "self_aoe":

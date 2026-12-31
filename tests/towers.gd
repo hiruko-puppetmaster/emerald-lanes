@@ -91,181 +91,69 @@ func _towers_in(team: int, lane: int) -> Array:
 # data + spawned structure layout
 # ===========================================================================
 func _test_layout() -> void:
-	_check(Data.STRUCTURES.size() == 20, "20 structures defined (9 towers + core per team, got %d)" % Data.STRUCTURES.size())
-	_check(Data.LANE_IDS == ["top", "mid", "bottom"], "three lane ids: top, mid, bottom")
-	_check(_near(float(Data.LANE_HALF), 59.0), "sand lanes are 118 px wide (half 59)")
-	for team in range(2):
-		var team_name: String = Data.TEAM_NAMES[team]
-		var towers: Array = []
-		var cores: Array = []
-		for sd in Data.STRUCTURES:
-			if int(sd.team) != team:
-				continue
-			if str(sd.cls) == "tower":
-				towers.append(sd)
-			elif str(sd.cls) == "core":
-				cores.append(sd)
-		_check(towers.size() == 9, "%s has 9 towers (3 lanes x 3 tiers, got %d)" % [team_name, towers.size()])
-		_check(cores.size() == 1, "%s has 1 core" % team_name)
-		for lane in range(3):
-			var lt: Array = []
-			for td in towers:
-				if int(td.lane) == lane:
-					lt.append(td)
-			_check(lt.size() == 3, "%s %s lane has 3 towers" % [team_name, Data.LANE_NAMES[lane]])
-			if lt.size() != 3:
-				continue
-			lt.sort_custom(func(a, b): return int(a.tier) < int(b.tier))
-			_check(int(lt[0].tier) == 0 and int(lt[1].tier) == 1 and int(lt[2].tier) == 2, "%s %s tower tiers are outer 0, middle 1, inner 2" % [team_name, Data.LANE_NAMES[lane]])
-			var core: Dictionary = cores[0]
-			# each tower sits on its lane centreline
-			for td in lt:
-				var d: float = g._dist_to_lane(td.pos, lane)
-				_check(d <= 0.05, "%s %s tower tier %d sits on the lane centre (dist %.3f)" % [team_name, Data.LANE_NAMES[lane], int(td.tier), d])
-				_check(not g._is_walkable(td.pos, 0.0) or true, "tower position inside bounds")
-			# order runs outward from the core: inner (2) closest, outer (0) farthest
-			var d_outer: float = lt[0].pos.distance_to(core.pos)
-			var d_mid: float = lt[1].pos.distance_to(core.pos)
-			var d_inner: float = lt[2].pos.distance_to(core.pos)
-			_check(d_inner < d_mid and d_mid < d_outer, "%s %s towers run inner -> middle -> outer from the core (%.0f < %.0f < %.0f)" % [team_name, Data.LANE_NAMES[lane], d_inner, d_mid, d_outer])
-			_check(_near(float(lt[0].hp), 950.0) and _near(float(lt[1].hp), 1000.0) and _near(float(lt[2].hp), 1050.0), "%s %s tower HP 950 / 1000 / 1050" % [team_name, Data.LANE_NAMES[lane]])
-			_check(_near(float(lt[0].range), 100.0) and _near(float(lt[1].range), 100.0) and _near(float(lt[2].range), 100.0), "%s %s tower attack radius is 100 px" % [team_name, Data.LANE_NAMES[lane]])
-			# towers are at least 290 px apart along the lane
-			for i in range(1, 3):
-				_check(float(lt[i].pos.distance_to(lt[i - 1].pos)) >= 2.0 * g.STRUCT_BODY_R + 100.0, "%s %s towers tier %d/%d are spaced apart" % [team_name, Data.LANE_NAMES[lane], i - 1, i])
-		var core_d: Dictionary = cores[0]
-		_check(_vnear(core_d.pos, Data.PLAZA_CENTERS[team], 0.01), "%s core sits on its base plaza centre (got %s)" % [team_name, str(core_d.pos)])
-		_check(_near(float(core_d.hp), 1700.0), "%s core has 1700 HP" % team_name)
-		_check(_near(float(core_d.range), 106.0), "%s core attack radius stays 106 px" % team_name)
-		_check(int(core_d.lane) == -1, "%s core has no lane" % team_name)
-		# base anchors from the map pack: blue core/inner/mid/outer on top lane
-		var top_t: Array = []
-		for td in towers:
-			if int(td.lane) == Data.LANE_TOP:
-				top_t.append(td)
-		top_t.sort_custom(func(a, b): return int(a.tier) < int(b.tier))
-		if team == 0:
-			_check(_vnear(top_t[2].pos, Vector2(285.0, 1590.0), 0.01) and _vnear(top_t[1].pos, Vector2(285.0, 1230.0), 0.01) and _vnear(top_t[0].pos, Vector2(285.0, 830.0), 0.01), "blue top towers at pack anchors (285,1590)/(285,1230)/(285,830)")
-		else:
-			_check(_vnear(top_t[0].pos, Vector2(802.0, 285.0), 0.01) and _vnear(top_t[1].pos, Vector2(1202.0, 285.0), 0.01) and _vnear(top_t[2].pos, Vector2(1562.0, 285.0), 0.01), "red top towers at pack anchors (802,285)/(1202,285)/(1562,285)")
-	# 180-degree symmetry: red mirrors blue around the map centre with top<->bottom lanes
-	var lane_remap := [Data.LANE_BOT, Data.LANE_MID, Data.LANE_TOP]
+	_check(Data.STRUCTURES.size() == 10, "4 towers + core per team")
+	_check(Data.LANE_IDS == ["top", "bottom"], "two lanes")
+	_check(_near(Data.LANE_HALF, 54.0), "lanes are 108 px wide")
 	for sd in Data.STRUCTURES:
-		if int(sd.team) != 0:
-			continue
-		var want := Vector2(Data.WORLD.x - float(sd.pos.x), Data.WORLD.y - float(sd.pos.y))
-		var want_lane: int = int(sd.lane) if int(sd.lane) < 0 else int(lane_remap[int(sd.lane)])
-		var found: bool = false
+		var mirrored := false
 		for rd in Data.STRUCTURES:
-			if int(rd.team) != 1 or str(rd.cls) != str(sd.cls):
-				continue
-			if int(rd.get("tier", -1)) != int(sd.get("tier", -1)):
-				continue
-			if int(rd.get("lane", -1)) != want_lane:
-				continue
-			if _vnear(Vector2(float(rd.pos.x), float(rd.pos.y)), want, 0.01):
-				found = true
-		_check(found, "red mirrors blue %s lane %d tier %s at %s" % [str(sd.cls), int(sd.get("lane", -1)), str(sd.get("tier", "-")), str(want)])
-	# base landmarks
-	_check(_vnear(Data.PLAZA_CENTERS[0], Vector2(290.0, 1918.0), 0.01) and _vnear(Data.PLAZA_CENTERS[1], Vector2(1918.0, 290.0), 0.01), "base plazas at (290,1918) and (1918,290)")
-	_check(_vnear(Data.HERO_SPAWNS[0][0], Vector2(180.0, 2030.0), 0.01) and _vnear(Data.HERO_SPAWNS[1][0], Vector2(2028.0, 178.0), 0.01), "hero spawns at pack markers (180,2030) / (2028,178)")
-	_check(Data.CAMP_SITES.size() == 10, "10 jungle camps")
-	_check(Data.BOSS_PITS.size() == 2, "2 boss pits")
+			var lane: int = -1 if int(sd.lane) < 0 else 1 - int(sd.lane)
+			if rd.team != sd.team and rd.cls == sd.cls and rd.tier == sd.tier and int(rd.lane) == lane and _vnear(rd.pos, Data.WORLD - sd.pos):
+				mirrored = true
+		_check(mirrored, "structure at %s has a 180-degree mirror" % str(sd.pos))
+		if sd.cls == "core":
+			_check(_vnear(sd.pos, Data.PLAZA_CENTERS[sd.team]) and _near(sd.hp, 1600.0) and _near(sd.range, 106.0), "core setup")
+		else:
+			_check(g._dist_to_lane(sd.pos, sd.lane) <= 0.05, "tower %s sits on its lane" % str(sd.pos))
+			_check(_near(sd.hp, 950.0 + 100.0 * sd.tier) and _near(sd.range, 100.0), "tower stats match tier")
+	_check(_vnear(Data.HERO_SPAWNS[1][0], Data.WORLD - Data.HERO_SPAWNS[0][0]), "hero spawns mirror")
+	_check(Data.CAMP_SITES.size() == 4 and Data.BOSS_PITS.size() == 1, "4 camps, 1 boss pit")
 
 
 func _test_initial_vulnerability() -> void:
 	_fresh()
-	_check(g.structures.size() == 20, "match spawns 20 structures (got %d)" % g.structures.size())
+	_check(g.structures.size() == 10, "match spawns 10 structures")
 	for team in range(2):
 		var core = _struct(team, "core")
-		_check(core != null and core.alive, "%s core exists and starts alive" % Data.TEAM_NAMES[team])
-		_check(not bool(core.vulnerable), "%s core starts protected" % Data.TEAM_NAMES[team])
-		for lane in range(3):
+		_check(core.alive and not core.vulnerable, "core starts protected")
+		for lane in range(Data.LANE_COUNT):
 			var ts: Array = _towers_in(team, lane)
-			_check(ts.size() == 3, "%s %s has 3 towers in the match" % [Data.TEAM_NAMES[team], Data.LANE_NAMES[lane]])
-			if ts.size() != 3:
-				continue
-			_check(ts[0].alive and ts[1].alive and ts[2].alive, "%s %s towers all start alive" % [Data.TEAM_NAMES[team], Data.LANE_NAMES[lane]])
-			_check(bool(ts[0].vulnerable), "%s %s outer tower starts vulnerable" % [Data.TEAM_NAMES[team], Data.LANE_NAMES[lane]])
-			_check(not bool(ts[1].vulnerable), "%s %s middle tower starts protected" % [Data.TEAM_NAMES[team], Data.LANE_NAMES[lane]])
-			_check(not bool(ts[2].vulnerable), "%s %s inner tower starts protected" % [Data.TEAM_NAMES[team], Data.LANE_NAMES[lane]])
+			_check(ts.size() == 2, "lane has 2 towers")
+			_check(ts[0].vulnerable and not ts[1].vulnerable, "only the outer tower starts vulnerable")
+			_check(ts[0].pos.distance_to(core.pos) > ts[1].pos.distance_to(core.pos), "outer is farther from the core")
 
 
 func _test_vulnerability_chain() -> void:
 	_fresh()
-	var top0 = _struct(1, "tower", 0, Data.LANE_TOP)
-	var top1 = _struct(1, "tower", 1, Data.LANE_TOP)
-	var top2 = _struct(1, "tower", 2, Data.LANE_TOP)
-	var mid0 = _struct(1, "tower", 0, Data.LANE_MID)
-	var bot0 = _struct(1, "tower", 0, Data.LANE_BOT)
+	var T: int = Data.LANE_TOP
+	var B: int = Data.LANE_BOT
+	var outer = _struct(1, "tower", 0, T)
+	var inner = _struct(1, "tower", 1, T)
 	var core = _struct(1, "core")
-	# protected structures ignore direct damage
-	var hp1: float = top1.hp
-	g._deal_damage(g.player, top1, 500.0, "basic", true)
-	_check(_near(float(top1.hp), hp1), "protected middle tower ignores damage")
-	g._deal_damage(g.player, top2, 500.0, "basic", true)
-	_check(_near(float(top2.hp), float(top2.max_hp)), "protected inner tower ignores damage")
-	g._deal_damage(g.player, core, 500.0, "basic", true)
-	_check(_near(float(core.hp), float(core.max_hp)), "protected core ignores damage")
-	# top outer -> top middle only
-	g._deal_damage(g.player, top0, 99999.0, "basic", true)
+	for st in [inner, core]:
+		g._deal_damage(g.player, st, 500.0, "basic", true)
+		_check(_near(st.hp, st.max_hp), "protected structure ignores damage")
+	g._deal_damage(g.player, outer, 99999.0, "basic", true)
 	g._update_vulnerability()
-	_check(not top0.alive, "red top outer tower is destroyed")
-	_check(bool(top1.vulnerable) and not bool(top2.vulnerable) and not bool(core.vulnerable), "only red top middle unlocks after the top outer falls")
-	_check(bool(mid0.vulnerable) and bool(bot0.vulnerable) and not bool(_struct(1, "tower", 1, Data.LANE_MID).vulnerable) and not bool(_struct(1, "tower", 1, Data.LANE_BOT).vulnerable), "other lanes keep their own tier state")
-	g._deal_damage(g.player, top2, 500.0, "basic", true)
-	_check(_near(float(top2.hp), float(top2.max_hp)), "top inner tower stays immune while top middle stands")
-	# top middle -> top inner
-	g._deal_damage(g.player, top1, 99999.0, "basic", true)
+	_check(not outer.alive and inner.vulnerable and not core.vulnerable, "inner unlocks after outer")
+	_check(_struct(1, "tower", 0, B).vulnerable and not _struct(1, "tower", 1, B).vulnerable, "other lane unaffected")
+	g._deal_damage(g.player, inner, 99999.0, "basic", true)
 	g._update_vulnerability()
-	_check(not top1.alive, "red top middle tower is destroyed")
-	_check(bool(top2.vulnerable) and not bool(core.vulnerable), "top inner unlocks after top middle dies; core stays protected while other inners stand")
-	# top inner -> core exposed (any inner tower down exposes the core)
-	g._deal_damage(g.player, top2, 99999.0, "basic", true)
-	g._update_vulnerability()
-	_check(not top2.alive, "red top inner tower is destroyed")
-	_check(bool(core.vulnerable), "core unlocks once any red inner tower is down")
-	_check(g._super_minions_for(1, Data.LANE_TOP) and not g._super_minions_for(1, Data.LANE_MID), "super minions unlock for the lane whose inner tower fell")
-	# gaps in a lane never expose inner/core while that lane's outer stands
+	_check(not inner.alive and core.vulnerable, "core unlocks once an inner tower is down")
+	_check(g._super_minions_for(1, T) and not g._super_minions_for(1, B), "super minions only in that lane")
 	_fresh()
-	var b_top0 = _struct(0, "tower", 0, Data.LANE_TOP)
-	var b_top1 = _struct(0, "tower", 1, Data.LANE_TOP)
-	var b_top2 = _struct(0, "tower", 2, Data.LANE_TOP)
-	var b_mid0 = _struct(0, "tower", 0, Data.LANE_MID)
-	var b_mid1 = _struct(0, "tower", 1, Data.LANE_MID)
-	var b_mid2 = _struct(0, "tower", 2, Data.LANE_MID)
-	var b_core = _struct(0, "core")
-	b_top1.alive = false
-	b_top1.hp = 0.0
-	b_mid0.alive = false
-	b_mid0.hp = 0.0
-	g._update_vulnerability()
-	_check(bool(b_top0.vulnerable) and not bool(b_top2.vulnerable) and not bool(b_core.vulnerable), "gaps in top never expose top inner/core while top outer stands")
-	_check(bool(b_mid1.vulnerable) and not bool(b_mid2.vulnerable), "with mid outer gone the mid middle unlocks but the mid inner stays protected")
-	_check(g._enemy_front_structure(1, Data.LANE_TOP) == b_top0, "red's front structure in top is still blue top outer")
-	_check(g._enemy_front_structure(1, Data.LANE_MID) == b_mid1, "red's front structure in mid skips the dead outer to blue mid middle")
-	_check(g._own_front_structure(0, Data.LANE_TOP) == b_top0, "blue own front in top is its outer tower")
-	_check(g._own_front_structure(0, Data.LANE_MID) == b_mid1, "blue own front in mid skips dead outer to its middle tower")
-	_check(g._own_front_structure(0) == _struct(0, "tower", 0, Data.LANE_TOP), "blue global front is an outermost (tier 0) tower")
-	# finish blue top lane: outer, inner then core exposure
-	b_top0.alive = false
-	b_top0.hp = 0.0
-	g._update_vulnerability()
-	_check(bool(b_top2.vulnerable) and not bool(b_core.vulnerable), "top inner becomes vulnerable once top outer+middle are gone")
-	_check(g._enemy_front_structure(1, Data.LANE_TOP) == b_top2, "red's front in top advances to blue top inner")
-	b_top2.alive = false
-	b_top2.hp = 0.0
-	g._update_vulnerability()
-	_check(bool(b_core.vulnerable), "blue core unlocks when one blue inner tower is down")
-	_check(g._enemy_front_structure(1, Data.LANE_TOP) == b_core, "red's front in top falls through to the exposed core")
-	g._deal_damage(g.heroes[3], b_core, 99999.0, "basic", true)
-	_check(not b_core.alive and g.winner == 1, "destroying the exposed blue core awards red the match")
+	var bc = _struct(0, "core")
+	for tier in range(2):
+		var t = _struct(0, "tower", tier, T)
+		_check(g._enemy_front_structure(1, T) == t and g._own_front_structure(0, T) == t, "front is tier %d" % tier)
+		t.alive = false
+		t.hp = 0.0
+		g._update_vulnerability()
+	_check(g._enemy_front_structure(1, T) == bc and bc.vulnerable, "front falls through to the core")
+	g._deal_damage(g.heroes[3], bc, 99999.0, "basic", true)
+	_check(not bc.alive and g.winner == 1, "destroying the blue core awards red")
 
 
-# ===========================================================================
-# minion routes: 3 lanes per team, 180-degree mirrored, walkable, clear of
-# every tower body by >= 10 px for a siege-radius (8 px) unit
-# ===========================================================================
 func _polyline_len(pts: Array, to: Vector2) -> float:
 	# distance along pts from pts[0] until the first point closest to `to`
 	var best_i: int = 0
@@ -285,9 +173,9 @@ func _test_route_clearance() -> void:
 	_fresh()
 	var rb: Array = g.routes_blue
 	var rr: Array = g.routes_red
-	_check(rb.size() == 3 and rr.size() == 3, "three minion routes per team (got %d / %d)" % [rb.size(), rr.size()])
-	var remap := [Data.LANE_BOT, Data.LANE_MID, Data.LANE_TOP]
-	for lane in range(3):
+	_check(rb.size() == 2 and rr.size() == 2, "two minion routes per team (got %d / %d)" % [rb.size(), rr.size()])
+	var remap := [Data.LANE_BOT, Data.LANE_TOP]
+	for lane in range(Data.LANE_COUNT):
 		var b_route: Array = rb[lane]
 		var r_route: Array = rr[lane]
 		_check(b_route.size() >= 5 and r_route.size() >= 5, "%s routes have waypoints" % Data.LANE_NAMES[lane])
@@ -309,20 +197,9 @@ func _test_route_clearance() -> void:
 					break
 		_check(mirrored, "red %s route is the 180-degree mirror of blue %s" % [Data.LANE_NAMES[lane], Data.LANE_NAMES[int(remap[lane])]])
 	# mirror of the mid route onto itself: reversed order matches the rotation
-	var mid_b: Array = rb[Data.LANE_MID]
-	var mid_r: Array = rr[Data.LANE_MID]
-	var mid_ok: bool = mid_b.size() == mid_r.size()
-	if mid_ok:
-		for i in range(mid_b.size()):
-			var mp: Vector2 = mid_b[i]
-			var wantm := Vector2(Data.WORLD.x - mp.x, Data.WORLD.y - mp.y)
-			if not _vnear(Vector2(mid_r[i]), wantm, 0.01):
-				mid_ok = false
-				break
-	_check(mid_ok, "mid routes are 180-degree rotations of each other")
 	# walkability + clearance along every route
 	for team in range(2):
-		for lane in range(3):
+		for lane in range(Data.LANE_COUNT):
 			var route: Array = rb[lane] if team == 0 else rr[lane]
 			var enemy_core = _struct(1 - team, "core")
 			var walkable_all: bool = true
@@ -355,7 +232,7 @@ func _test_route_clearance() -> void:
 	# route waypoints stay inside the walkable strip
 	for pass_i in range(2):
 		var routes: Array = rb if pass_i == 0 else rr
-		for lane in range(3):
+		for lane in range(Data.LANE_COUNT):
 			for wp in routes[lane]:
 				_check(g._is_walkable(wp, 8.0), "%s lane %d waypoint %s is walkable for a siege unit" % [Data.TEAM_NAMES[pass_i], lane, str(wp)])
 
@@ -405,7 +282,7 @@ func _test_hero_travel() -> void:
 			_check(g._is_walkable(fount, float(h.radius)), "%s fountain is walkable" % Data.TEAM_NAMES[team])
 			_check(g._is_walkable(Data.HERO_SPAWNS[team][0], float(h.radius)), "%s hero spawn is walkable" % Data.TEAM_NAMES[team])
 			# own outer towers (one per lane) are directly reachable from the fountain
-			for lane in range(3):
+			for lane in range(Data.LANE_COUNT):
 				var own_outer = _struct(team, "tower", 0, lane)
 				var res: Dictionary = _travel_to(h, own_outer, fount, 30.0)
 				var hit: float = float(res.hit)
@@ -416,8 +293,8 @@ func _test_hero_travel() -> void:
 				max_own_hit = maxf(max_own_hit, hit)
 			# enemy inner towers are reached along the lane routes
 			var routes: Array = g.routes_blue if team == 0 else g.routes_red
-			for lane in range(3):
-				var enemy_inner = _struct(1 - team, "tower", 2, lane)
+			for lane in range(Data.LANE_COUNT):
+				var enemy_inner = _struct(1 - team, "tower", 1, lane)
 				var spawn: Vector2 = Data.MINION_SPAWNS[team][lane]
 				var pts: Array = routes[lane]
 				var route_len: float = fount.distance_to(spawn) + _polyline_len(pts, enemy_inner.pos)

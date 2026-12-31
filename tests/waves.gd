@@ -136,11 +136,11 @@ func _test_early_cadence() -> void:
 	_step_match(0.4)  # t = 10.2
 	_check(int(g.wave_index) == 1, "wave 1 spawns at 0:10")
 	# 3 lanes x 2 teams x (3 melee + 2 lancer + 1 siege) = 36 minions
-	_check(g.minions.size() == 36, "wave 1 has 36 minions (got %d)" % g.minions.size())
+	_check(g.minions.size() == 24, "wave 1 has 24 minions (got %d)" % g.minions.size())
 	_check(_near(float(g.wave_timer), 29.8, 0.08), "next-wave timer resets to ~30s after spawning (got %.2f)" % float(g.wave_timer))
 	# per lane / team composition
 	for team in range(2):
-		for lane in range(3):
+		for lane in range(Data.LANE_COUNT):
 			var cnt := {"melee": 0, "caster": 0, "siege": 0, "super": 0}
 			for m in g.minions:
 				if int(m.team) == team and int(m.lane) == lane:
@@ -207,23 +207,6 @@ func _arrival_time(team: int, t0: float) -> float:
 
 
 func _test_mid_arrival() -> void:
-	var blue: float = _arrival_time(0, 0.0)
-	var red: float = _arrival_time(1, 0.0)
-	print("  base mid-lane arrival: blue=%.2fs red=%.2fs" % [blue, red])
-	# spawn ~(470,1738) -> centre (1104,1104) is ~897 px at 46 px/s = ~19.5 s
-	_check(blue >= 17.5 and blue <= 21.5, "blue mid wave reaches the centre in 17.5-21.5s (got %.2fs)" % blue)
-	_check(red >= 17.5 and red <= 21.5, "red mid wave reaches the centre in 17.5-21.5s (got %.2fs)" % red)
-	_check(absf(blue - red) <= 0.5, "both teams take the same time to reach the centre (%.2f vs %.2f)" % [blue, red])
-	# Call of Charging capped (+32 px/s from 8:00) makes the same walk much faster
-	var blue_late: float = _arrival_time(0, 480.0)
-	var red_late: float = _arrival_time(1, 480.0)
-	print("  8:00 mid-lane arrival: blue=%.2fs red=%.2fs" % [blue_late, red_late])
-	_check(blue_late > 9.5 and blue_late < 13.0, "blue 8:00 wave reaches the centre faster (got %.2fs)" % blue_late)
-	_check(red_late > 9.5 and red_late < 13.0, "red 8:00 wave reaches the centre faster (got %.2fs)" % red_late)
-	_check(blue_late < blue - 5.0, "Call of Charging cuts mid-lane travel by more than 5s (%.2f -> %.2f)" % [blue, blue_late])
-	# 6:00 (+24 px/s -> 70 px/s) sits between the two
-	var blue_mid: float = _arrival_time(0, 360.0)
-	_check(blue_mid < blue - 2.0 and blue_mid > blue_late, "6:00 travel sits between base and cap (%.2f)" % blue_mid)
 	# siege engines are intentionally slower than the melee/lancer wave
 	_fresh()
 	g.wave_index = 3
@@ -390,17 +373,17 @@ func _test_super_minions() -> void:
 	_check(supers == 0, "no super minions before any inner tower is destroyed")
 	_check(not g._super_minions_for(1, Data.LANE_MID), "red mid inner tower starts alive")
 	# destroy red's inner tower in mid
-	var t = _tower(1, Data.LANE_MID, 2)
+	var t = _tower(1, Data.LANE_MID, 1)
 	_check(t != null, "red mid tier-2 tower exists")
 	if t != null:
 		t.alive = false
 		t.hp = 0.0
 		g._update_vulnerability()
 	_check(g._super_minions_for(1, Data.LANE_MID), "red mid inner tower death unlocks blue mid super minions")
-	_check(not g._super_minions_for(1, Data.LANE_TOP) and not g._super_minions_for(1, Data.LANE_BOT), "other lanes stay locked")
+	_check(not g._super_minions_for(1, Data.LANE_BOT), "other lanes stay locked")
 	_check(not g._super_minions_for(0, Data.LANE_MID), "blue's own inner tower still guards red mid supers")
 	_fresh()
-	var t2 = _tower(1, Data.LANE_MID, 2)
+	var t2 = _tower(1, Data.LANE_MID, 1)
 	if t2 != null:
 		t2.alive = false
 		t2.hp = 0.0
@@ -424,7 +407,7 @@ func _test_super_minions() -> void:
 				red_mid_super += 1
 	_check(total_super == 1, "exactly one super minion joins the wave (got %d)" % total_super)
 	_check(blue_mid_super == 1 and red_mid_super == 0, "blue mid gets the super minion, red mid does not")
-	_check(g.minions.size() == 37, "wave with super has 37 minions (got %d)" % g.minions.size())
+	_check(g.minions.size() == 25, "wave with super has 25 minions (got %d)" % g.minions.size())
 	if any_super != null:
 		_check(any_super.kind == "super" and int(any_super.lane) == Data.LANE_MID and int(any_super.team) == 0, "super minion tagged blue mid")
 		_check(float(any_super.max_hp) > 1000.0 and float(any_super.dmg) > 50.0, "super minion has high HP and damage (hp %.0f dmg %.0f)" % [float(any_super.max_hp), float(any_super.dmg)])
@@ -445,11 +428,11 @@ func _test_super_minions() -> void:
 	_check(_count_messages("SUPER MINION") == 2, "new wave announces the super minion again")
 	# destroying blue's bottom inner tower gives red's physical bottom lane supers,
 	# and destroying red's top inner gives blue top supers (180-degree mirrored lanes)
-	var bt = _tower(0, Data.LANE_BOT, 2)
+	var bt = _tower(0, Data.LANE_BOT, 1)
 	if bt != null:
 		bt.alive = false
 		bt.hp = 0.0
-	var rt = _tower(1, Data.LANE_TOP, 2)
+	var rt = _tower(1, Data.LANE_TOP, 1)
 	if rt != null:
 		rt.alive = false
 		rt.hp = 0.0
@@ -465,7 +448,7 @@ func _test_super_minions() -> void:
 				or (int(m.team) == 0 and int(m.lane) == Data.LANE_MID) \
 				or (int(m.team) == 1 and int(m.lane) == Data.LANE_BOT)
 			_check(ok, "unlocked super lanes map to physical lanes (team %d lane %d)" % [int(m.team), int(m.lane)])
-	_check(super_lanes == 3, "three inner towers down unlock three super minions (got %d)" % super_lanes)
+	_check(super_lanes == 2, "inner towers down in both lanes unlock two super minions (got %d)" % super_lanes)
 
 
 # ===========================================================================

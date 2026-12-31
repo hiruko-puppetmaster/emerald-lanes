@@ -70,10 +70,10 @@ func _test_layers() -> void:
 	_check(mat.shader != null and mat.shader.resource_path == "res://shaders/crt.gdshader", "CRT material loads res://shaders/crt.gdshader")
 	_check(mat.shader.get_mode() == Shader.MODE_CANVAS_ITEM, "CRT shader is a canvas_item shader")
 	var code: String = mat.shader.code
-	_check(code.find("hint_screen_texture") >= 0 and code.find("filter_nearest") >= 0, "CRT shader samples the screen texture with nearest filtering")
+	_check(code.find("sampler2D") < 0, "CRT shader uses alpha blending, with no screen texture copy")
 	_check(code.find("virtual_height") >= 0 and code.find("cos(") >= 0, "CRT scanlines are computed from the virtual_height uniform")
 	_check(code.find("TIME") < 0, "CRT shader is static (no per-frame TIME animation or flicker)")
-	_check(code.count("texture(") == 1, "CRT shader performs a single screen-texture fetch (lightweight)")
+	_check(code.count("texture(") == 0, "CRT shader performs no texture fetches")
 	_vp_is(480.0, 270.0, "16:9 start")
 	_crt_fills_vp("16:9 start")
 	# Menu runs by default; confirm the CRT rect is visible and mouse-transparent while the game is interactive.

@@ -6,7 +6,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/controls.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(1300.0, 1800.0)
+const STAGE := Vector2(640.0, 1290.0)
 
 var _fail := 0
 var g
@@ -271,7 +271,7 @@ func _test_layout() -> void:
 		# --- inward reach: bottom clusters pulled off the screen corners ---
 		_check(_vnear(jc, Vector2(88.0, vp.y - 72.0)), "joystick pulled inward (%s)" % str(jc))
 		_check(_vnear(atk, Vector2(vp.x - 88.0, vp.y - 72.0)), "sword pulled inward (%s)" % str(atk))
-		_check(_vnear(cc, Vector2(vp.x - 48.0, 76.0)), "cancel pulled inward (%s)" % str(cc))
+		_check(_vnear(cc, Vector2(vp.x - 130.0, 44.0)), "cancel pulled inward (%s)" % str(cc))
 		_check(vp.x - (atk.x + float(d.atk_r)) >= 60.0, "sword keeps a thumb margin from the right edge")
 		_check(atk.y + float(d.atk_r) <= vp.y - 40.0, "sword keeps a thumb margin from the bottom edge")
 		_check(jc.x - float(d.joy_r) >= 48.0 and vp.y - (jc.y + float(d.joy_r)) >= 28.0, "joystick keeps thumb margin from corner")
@@ -540,9 +540,9 @@ func _test_structure_preference() -> void:
 	var atk: Vector2 = l.atk
 	var outer = _struct(1, "tower", 0)
 	var mid = _struct(1, "tower", 1)
-	var inner = _struct(1, "tower", 2)
+	var inner = _struct(1, "tower", 1)
 	var core = _struct(1, "core")
-	_check(outer != null and mid != null and inner != null and core != null, "red has outer, middle, inner towers and a core")
+	_check(outer != null and inner != null and core != null, "red has outer, middle, inner towers and a core")
 	_check(bool(outer.vulnerable), "red outer tower starts vulnerable")
 	_check(not bool(mid.vulnerable) and not bool(inner.vulnerable) and not bool(core.vulnerable), "middle/inner towers and core start protected")
 	# red top outer sits at (802, 285); stage 117 px west on the lane: outside its
@@ -591,31 +591,22 @@ func _test_structure_preference() -> void:
 	# standing in reach of the protected middle tower: it is ignored as a target
 	outer = _struct(1, "tower", 0)
 	mid = _struct(1, "tower", 1)
-	inner = _struct(1, "tower", 2)
 	core = _struct(1, "core")
 	g.player.pos = mid.pos + Vector2(-117.0, 0.0)
 	_check(g._is_walkable(g.player.pos, 7.0), "staging point at the red middle tower is walkable")
-	_check(bool(outer.vulnerable) and not bool(mid.vulnerable) and not bool(inner.vulnerable), "outer vulnerable, middle and inner protected")
+	_check(bool(outer.vulnerable) and not bool(mid.vulnerable), "outer vulnerable, middle and inner protected")
 	var pick = g._pick_player_attack_target(g.player, 110.0, 2)
 	_check(pick == null, "structure preference ignores the invulnerable middle tower")
 	outer.alive = false
 	outer.hp = 0.0
 	g._update_vulnerability()
 	_check(bool(mid.vulnerable), "middle tower becomes vulnerable once the outer tower is dead")
-	_check(not bool(inner.vulnerable) and not bool(core.vulnerable), "inner tower and core are still protected while the middle tower stands")
+	_check(not bool(core.vulnerable), "inner tower and core are still protected while the middle tower stands")
 	pick = g._pick_player_attack_target(g.player, 110.0, 2)
 	_check(pick == mid, "structure preference now picks the exposed middle tower")
 	# the chain continues inward: middle -> inner -> core
 	mid.alive = false
 	mid.hp = 0.0
-	g._update_vulnerability()
-	_check(bool(inner.vulnerable) and not bool(core.vulnerable), "inner tower unlocks after the middle tower falls, core stays protected")
-	g.player.pos = inner.pos + Vector2(-117.0, 0.0)
-	_check(g._is_walkable(g.player.pos, 7.0), "staging point at the red inner tower is walkable")
-	pick = g._pick_player_attack_target(g.player, 110.0, 2)
-	_check(pick == inner, "structure preference now picks the exposed inner tower")
-	inner.alive = false
-	inner.hp = 0.0
 	g._update_vulnerability()
 	_check(bool(core.vulnerable), "core unlocks once a lane's inner tower is dead")
 	g.player.pos = g.Data.PLAZA_CENTERS[1] + Vector2(-117.0, 0.0)

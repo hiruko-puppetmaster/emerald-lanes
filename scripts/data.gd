@@ -594,6 +594,7 @@ static func hud_layout(vp: Vector2) -> Dictionary:
 		"joy_travel": 23.0,
 		"recall": Vector2(152.0, h - 24.0),
 		"recall_r": 14.0,
+		"heal": Vector2(186.0, h - 24.0),
 		"atk": atk,
 		"atk_r": 28.0,
 		"skills": skills,

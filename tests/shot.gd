@@ -116,7 +116,7 @@ func _run() -> void:
 			g.player.ranks = [1, 1, 1]
 			g.player.skill_points = 0
 			# stage the hero on the bottom lane between its own middle and outer towers
-			g.player.pos = Vector2(1150.0, 1923.0)
+			g.player.pos = Vector2(600.0, 1182.0)
 			g.player.facing = Vector2(1.0, 0.0)
 			g.player.face_sign = 1
 			g.cam_pos = g._camera_target()
@@ -182,7 +182,7 @@ func _run() -> void:
 			g.debug_freeze_bots = true
 			var lr: Dictionary = g.Data.hud_layout(g._vp())
 			var atk_btn: Vector2 = lr.atk
-			var stage := Vector2(1300.0, 1800.0)
+			var stage := Vector2(600.0, 1182.0)
 			for kind in ["bramble", "ember", "tide"]:
 				g.minions.clear()
 				g.projectiles.clear()
@@ -218,7 +218,7 @@ func _run() -> void:
 			g.wave_timer = 1e9
 			g.minions.clear()
 			g.debug_freeze_bots = true
-			g.player.pos = Vector2(1300.0, 1800.0)
+			g.player.pos = Vector2(600.0, 1182.0)
 			g.cam_pos = g._camera_target()
 			g._update_camera(0.0)
 			_advance(0.4)

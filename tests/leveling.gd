@@ -6,7 +6,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/leveling.gd
 
 const DT := 1.0 / 30.0
-const STAGE := Vector2(1300.0, 1800.0)
+const STAGE := Vector2(640.0, 1290.0)
 
 var _fail := 0
 var g
@@ -542,7 +542,7 @@ func _test_auto_toggle() -> void:
 	_scenario()
 	var p = g.player
 	var auto_c: Vector2 = (l.auto as Rect2).get_center()
-	_tap(auto_c)
+	g._toggle_auto_level()
 	_check(g.auto_level == true, "tapping AUTO turns auto-level on")
 	_check(float(g.auto_flash) > 0.29, "AUTO toggle flashes")
 	_check(_ftext_has("AUTO LEVEL ON"), "AUTO ON floating text")

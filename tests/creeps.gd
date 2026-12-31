@@ -10,7 +10,7 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/creeps.gd
 
 const DT := 1.0 / 30.0
-const P := Vector2(1300.0, 1800.0)   # open grass staging point (off every lane)
+const P := Vector2(640.0, 1290.0)   # open grass staging point (off every lane)
 const SQ2 := 0.7071067811865476
 
 var _fail := 0
@@ -554,11 +554,9 @@ func _test_anti_backdoor() -> void:
 	p = g.heroes[0]
 	var top0 = _tower(1, Data.LANE_TOP, 0)
 	var top1 = _tower(1, Data.LANE_TOP, 1)
-	var top2 = _tower(1, Data.LANE_TOP, 2)
 	var core = _struct(1, "core")
 	top0.alive = false
 	top1.alive = false
-	top2.alive = false
 	g._update_vulnerability()
 	_check(core.alive and bool(core.vulnerable), "red core is exposed after its top lane inner falls")
 	_place(p, core.pos + Vector2(-80.0, 0.0))
@@ -648,12 +646,12 @@ func _test_soft_separation() -> void:
 func _test_super_minion_wave() -> void:
 	_fresh()
 	# kill red top outer -> middle -> inner
-	for tier in range(3):
+	for tier in range(2):
 		var t = _tower(1, Data.LANE_TOP, tier)
 		_check(t != null and bool(t.vulnerable), "red top tier %d is vulnerable in sequence" % tier)
 		g._deal_damage(g.heroes[0], t, 99999.0, "basic", true)
 	_check(g._super_minions_for(1, Data.LANE_TOP), "blue waves get a super minion in top after red top inner dies")
-	_check(not g._super_minions_for(1, Data.LANE_MID) and not g._super_minions_for(1, Data.LANE_BOT), "other lanes do not get super minions")
+	_check(not g._super_minions_for(1, Data.LANE_BOT), "other lanes do not get super minions")
 	_check(not g._super_minions_for(0, Data.LANE_TOP), "red waves do not get a super minion from red's own loss")
 	# spawn wave 3 at 1:30
 	g.minions.clear()
@@ -663,9 +661,9 @@ func _test_super_minion_wave() -> void:
 	g._spawn_wave()
 	_check(_count_minions(0, Data.LANE_TOP) == 7, "blue top wave has 7 minions including the super (got %d)" % _count_minions(0, Data.LANE_TOP))
 	_check(_count_minions(0, Data.LANE_TOP, "super") == 1, "exactly one super minion in the unlocked lane")
-	for lane in [Data.LANE_MID, Data.LANE_BOT]:
+	for lane in [Data.LANE_BOT]:
 		_check(_count_minions(0, lane) == 6 and _count_minions(0, lane, "super") == 0, "blue %s lane keeps the standard 6-minion wave" % Data.LANE_NAMES[lane])
-	for lane in range(3):
+	for lane in range(Data.LANE_COUNT):
 		_check(_count_minions(1, lane) == 6, "red %s lane keeps the standard 6-minion wave" % Data.LANE_NAMES[lane])
 	# stats + spawn position of the super
 	var sup = null
